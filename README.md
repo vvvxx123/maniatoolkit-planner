@@ -9,3 +9,19 @@
 - **🏆 段位模擬＆備份**：LN 13~15 段＆常規 13~18 段對位模擬、最便宜通關 TP 方案（含外設省 TP 建議）與 JSON 匯出／還原
 - **🏅 成就攻略**：即時依數值診斷各成就可行性（🟢 立即可解／🟡 近期控數值／🔴 數值不足）與建議做法
 - **🔤 開字母猜歌＆4K/7K 搜尋**：內建全歷史 8,533 套 4K/7K Ranked + Loved 歌名題庫，整段貼上 DC 題目板即可毫秒破題並一鍵複製答題
+
+---
+
+## 🚀 3 步驟免費部署到 Cloudflare Pages
+
+1. **上傳到 GitHub**：
+   - 在 [GitHub](https://github.com) 建立一個新的 **Public** Repository（例如 `maniatoolkit-helper`）。
+   - 將此資料夾內的所有檔案（`index.html`、`mania_titles.json`、`README.md` 與 `functions/` 整個資料夾）上傳到 Repo 根目錄。
+2. **連動 Cloudflare Pages**：
+   - 登入 [Cloudflare Dashboard](https://dash.cloudflare.com/)（免費註冊，免綁信用卡）。
+   - 左側點 **Workers & Pages** → **Create** → 切到 **Pages** → **Connect to Git** → 選取剛建好的 GitHub Repo。
+3. **部署設定（零建置指令）**：
+   - **Framework preset**：`None`
+   - **Build command**：留空
+   - **Build output directory**：`/`（或留空）
+   - 按 **Save and Deploy**，約 30 秒後即可拿到專屬 HTTPS 網址（例如 `https://maniatoolkit-helper.pages.dev`），直接分享網址給群友即可！
