@@ -228,7 +228,7 @@
     <button class="tab-btn" data-tab="maps">🗺️ 4K 高 Δ 圖庫 (<span id="map-count">0</span>)</button>
     <button class="tab-btn" data-tab="import">📥 貼上 DC 結算（實時更新）</button>
     <button class="tab-btn" data-tab="dan">🏆 段位模擬＆實測紀錄＆備份</button>
-    <button class="tab-btn" data-tab="ach">🏅 成就攻略 (<span id="ach-count">0/69</span>)</button>
+    <button class="tab-btn" data-tab="ach">🏅 成就攻略 (<span id="ach-count">0/73</span>)</button>
     <button class="tab-btn" data-tab="quiz">🔤 開字母猜歌＆4K/7K 搜尋</button>
   </div>
 
@@ -270,21 +270,20 @@
           <div class="flex-row" style="justify-content:center;font-size:12px;color:var(--muted);margin-top:4px;">
             <span>預覽天賦生效情境：</span>
             <select id="radar-ctx" style="padding:3px 8px;font-size:12px;">
-              <option value="V2">常規 +V2 (NM)</option>
+              <option value="V2">常規 +V2 (NM / LN)</option>
+              <option value="RICE">純 Rice +V2 (LN 0%)</option>
               <option value="DTV2">+DTV2 (短圖 ≤120s)</option>
               <option value="DTV2_LONG">+DTV2 (一般長圖)</option>
               <option value="HTV2">+HTV2 (長圖 ≥180s)</option>
               <option value="HRV2">+HRV2 (高壓嚴判)</option>
             </select>
           </div>
+          <div id="radar-talent-note" style="font-size:11.5px;color:#c084fc;text-align:center;margin-top:5px;"></div>
         </div>
 
         <div class="card">
           <h2>
-            <span>🧬 天賦配置（即時套用到全圖庫預測！）</span>
-            <label class="checkbox-pill" style="font-size:12px;">
-              <input type="checkbox" id="chk-slot3" /> 解鎖第 3 格
-            </label>
+            <span>🧬 天賦配置（共 3 格，未解鎖可留「無裝備」）</span>
           </h2>
           <div id="talents-box"></div>
           <div class="note" style="margin-top:8px;">
@@ -981,13 +980,13 @@ function getDefaultState() {
     tp: 0,
     rankedCount: 0,
     achDone: 0,
-    achTotal: 69,
+    achTotal: 73,
     unlockedAchs: [],
     dailyTP: '0 / 200',
     remPlay: '10 / 10',
     remDan: '10 / 10',
     cmdPrefix: '!play',
-    slot3Unlocked: false,
+    slot3Unlocked: true,
     autoCalib: true,
     showFutureDans: true,
     talents: ['none', 'none', 'none'],
@@ -1398,8 +1397,7 @@ function parseLenSec(str) {
   return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
 }
 function activeTalents() {
-  const max = state.slot3Unlocked ? 3 : 2;
-  return state.talents.slice(0, max).filter(t => t && t !== 'none');
+  return state.talents.slice(0, 3).filter(t => t && t !== 'none');
 }
 function hasTalent(id) { return activeTalents().includes(id); }
 
@@ -2006,10 +2004,10 @@ function renderHeader() {
   document.getElementById('map-count').textContent = state.maps.length;
   document.getElementById('hist-count').textContent = state.history.length;
   const achBadgeEl = document.getElementById('ach-count');
-  if (achBadgeEl) achBadgeEl.textContent = `${state.achDone || 0}/${state.achTotal || 69}`;
+  if (achBadgeEl) achBadgeEl.textContent = `${state.achDone || 0}/${state.achTotal || 73}`;
   const subParts = [];
   if (state.rankedCount) subParts.push(`已打 ${state.rankedCount} 張 Ranked 4K`);
-  if (state.achDone != null) subParts.push(`成就 ${state.achDone}/${state.achTotal || 69}`);
+  if (state.achDone != null) subParts.push(`成就 ${state.achDone}/${state.achTotal || 73}`);
   if (state.dailyTP) subParts.push(`今日 TP ${state.dailyTP}`);
   if (state.remPlay) subParts.push(`遊玩次數 ${state.remPlay}`);
   if (state.remDan) subParts.push(`段位次數 ${state.remDan}`);
@@ -2029,12 +2027,13 @@ function renderStatsEditor() {
   const ctxSel = document.getElementById('radar-ctx').value;
   const ctxMap = {
     V2: { isV2:true, isDT:false, isHR:false, lenSec:240, lnPct:50 },
+    RICE: { isV2:true, isDT:false, isHR:false, lenSec:240, lnPct:0 },
     DTV2: { isV2:true, isDT:true, isHR:false, lenSec:100, lnPct:60 },
     DTV2_LONG: { isV2:true, isDT:true, isHR:false, lenSec:210, lnPct:50 },
     HTV2: { isV2:true, isDT:false, isHR:false, lenSec:500, lnPct:50 },
     HRV2: { isV2:true, isDT:false, isHR:true, lenSec:240, lnPct:50 }
   };
-  const effAll = getEffectiveStats(ctxMap[ctxSel]);
+  const effAll = getEffectiveStats(ctxMap[ctxSel] || ctxMap.V2);
 
   const container = document.getElementById('stats-editor');
   container.innerHTML = STATS.map(s => {
@@ -2142,6 +2141,7 @@ function renderCliffChart() {
   const ctxKey = document.getElementById('radar-ctx')?.value || 'V2';
   const cliffCfg = {
     V2:        { mod:'V2',   lenSec:300, ln:50, label:'常規 +V2' },
+    RICE:      { mod:'V2',   lenSec:240, ln:0,  label:'純 Rice +V2 (LN 0%)' },
     DTV2:      { mod:'DTV2', lenSec:100, ln:60, label:'+DTV2 短圖 (≤120s)' },
     DTV2_LONG: { mod:'DTV2', lenSec:210, ln:50, label:'+DTV2 一般圖' },
     HTV2:      { mod:'HTV2', lenSec:500, ln:50, label:'+HTV2 長圖' },
@@ -2218,15 +2218,30 @@ function renderRadar(effAll) {
   html += makePoly(effAll.withTalent, 'rgba(168,85,247,0.22)', '#a855f7');
   html += makePoly(effAll.withPeriph, 'rgba(245,158,11,0.25)', '#f59e0b');
   html += makePoly(effAll.base, 'rgba(56,189,248,0.30)', '#38bdf8');
+  // Highlight vertices that have active talent flat-stat boost
+  const boosts = [];
+  STATS.forEach((s, i) => {
+    const diff = +(effAll.withTalent[s.key] - effAll.withPeriph[s.key]).toFixed(1);
+    if (diff > 0) {
+      boosts.push(`${s.key} +${diff}`);
+      const ang = -Math.PI / 2 + (2 * Math.PI * i) / N;
+      const r = (Math.min(maxV, effAll.withTalent[s.key]) / maxV) * R;
+      html += `<circle cx="${(cx + r * Math.cos(ang)).toFixed(1)}" cy="${(cy + r * Math.sin(ang)).toFixed(1)}" r="4" fill="#c084fc" stroke="#0b0e17" stroke-width="1.2"/>`;
+    }
+  });
   svg.innerHTML = html;
+  const noteEl = document.getElementById('radar-talent-note');
+  if (noteEl) {
+    noteEl.innerHTML = boosts.length
+      ? `✨ 當前情境天賦面板加成：<b>${boosts.join(' · ')}</b>`
+      : `<span style="color:var(--muted);">目前裝備天賦無直接面板數值加值（屬經濟／折扣／判定型）；改選「讀譜大師 / V2裁判官 / 倍速超頻」可即時看到紫色外擴！</span>`;
+  }
 }
 
 function renderTalents() {
-  document.getElementById('chk-slot3').checked = !!state.slot3Unlocked;
-  const max = state.slot3Unlocked ? 3 : 2;
   const box = document.getElementById('talents-box');
   let html = '';
-  for (let i = 0; i < max; i++) {
+  for (let i = 0; i < 3; i++) {
     const cur = state.talents[i] || 'none';
     const opts = TALENTS.map(t => `<option value="${t.id}" ${t.id === cur ? 'selected' : ''}>${t.name} [${t.cat}]</option>`).join('');
     html += `
@@ -2992,8 +3007,7 @@ document.getElementById('stats-editor').addEventListener('click', e => {
   }
 });
 
-// Talents
-document.getElementById('chk-slot3').addEventListener('change', e => { state.slot3Unlocked = e.target.checked; renderAll(); });
+// Talents (all 3 slots always accessible; leave slot 3 as 'none' if not unlocked yet)
 document.getElementById('talents-box').addEventListener('change', e => {
   const slot = e.target.dataset.tslot;
   if (slot != null) { state.talents[parseInt(slot, 10)] = e.target.value; renderAll(); }
@@ -3584,6 +3598,8 @@ const ACHIEVEMENTS = [
   { id:'tot5k', cat:'星軌初現', name:'群星成陣', flavor:'日積月累的實績，終將匯聚成海。', cond:'條件推測：加權總 PP ≥ 5,000' },
   { id:'tot10k', cat:'星軌初現', name:'萬點星河', flavor:'加權總 PP 跨過一萬大關。', cond:'加權總 PP ≥ 10,000' },
   { id:'tot20k', cat:'星軌初現', name:'銀河霸主', flavor:'加權總 PP 突破兩萬，傲視群雄。', cond:'加權總 PP ≥ 20,000' },
+  { id:'maps_mid', cat:'星軌初現', name:'曲庫漫遊者', flavor:'在不同旋律之間留下數十道足跡。', cond:'條件推測：遊玩達數十張不同 Ranked 譜面（約 30~50 張）' },
+  { id:'maps_100', cat:'星軌初現', name:'百曲閱歷', flavor:'譜面之海裡，你早已見多識廣。', cond:'條件推測：遊玩達 100 張以上不同 Ranked 譜面' },
   // 🗡️ 破陣之路
   { id:'dan1', cat:'破陣之路', name:'初入段門', flavor:'踏上檢定階梯的第一階。', cond:'通過常規 1 段' },
   { id:'dan10', cat:'破陣之路', name:'十重關隘', flavor:'凡人階梯的終點，另一段旅程的起點。', cond:'通過常規 10 段' },
@@ -3598,6 +3614,10 @@ const ACHIEVEMENTS = [
   { id:'slot3_ach', cat:'破陣之路', name:'三格共鳴', flavor:'雙十五段解鎖第三天賦格，潛能全開。', cond:'常規 ε ＋ LN 夢 皆通關' },
   { id:'bo3_10', cat:'破陣之路', name:'擂台常客', flavor:'非同步 Bo3 對決累計拿下 10 勝。', cond:'Bo3 對決累計 10 勝' },
   { id:'bo3_30', cat:'破陣之路', name:'無冕霸主', flavor:'非同步 Bo3 對決累計拿下 30 勝。', cond:'Bo3 對決累計 30 勝' },
+  { id:'tower_10', cat:'破陣之路', name:'登塔初試', flavor:'爬塔抵達第 10 層並建立首個紀錄點。', cond:'爬塔抵達第 10 層並建立首個紀錄點' },
+  { id:'tower_50', cat:'破陣之路', name:'半空高塔', flavor:'爬塔通關第 50 層。', cond:'爬塔通關第 50 層' },
+  { id:'tower_100', cat:'破陣之路', name:'百層試煉', flavor:'爬塔通關第 100 層。', cond:'爬塔通關第 100 層' },
+  { id:'tower_160', cat:'破陣之路', name:'塔頂之主', flavor:'制霸全 160 層高塔。', cond:'制霸全 160 層高塔' },
   // 🎼 絕對音感
   { id:'fc_mid', cat:'絕對音感', name:'滴水不漏', flavor:'在夠分量的樂章中，從頭到尾不曾中斷。', cond:'條件推測：中星圖 0 Miss FC' },
   { id:'fc_high', cat:'絕對音感', name:'高空走鋼索', flavor:'身處險峻星數之上，依舊毫無失足。', cond:'條件推測：高星（約 6★~7★+）Ranked 圖 0 Miss FC' },
@@ -3684,10 +3704,30 @@ function evaluateAchievement(a) {
       const e = danTip('reg_epsilon', 'ε'), y = danTip('ln_yume', '夢');
       return { feas: (e.feas === 'NOW' && y.feas === 'NOW') ? 'NOW' : 'HARD', msg: `需同時過常規 ε 與 LN 夢｜ε：${e.msg}；夢：${y.msg}` };
     }
+    case 'maps_mid':
+      return (state.rankedCount || 0) >= 30
+        ? { feas:'NOW', msg:`目前記錄已打 ${state.rankedCount || 0} 張 Ranked 圖，應已達標！` }
+        : { feas:'NOW', msg:`目前記錄 ${state.rankedCount || 0} 張，從圖庫輪流刷不同 Ranked 圖即可快速達成！` };
+    case 'maps_100':
+      return (state.rankedCount || 0) >= 100
+        ? { feas:'NOW', msg:`目前記錄已打 ${state.rankedCount || 0} 張 Ranked 圖，應已達標！` }
+        : { feas:'SOON', msg:`目前記錄 ${state.rankedCount || 0} / 100 張，每天挑不同圖刷很快湊滿。` };
     case 'bo3_10':
       return { feas:'NOW', msg:'立即可解！每天找伺服器群友打非同步 Bo3 累積 10 勝即可，不受數值門檻限制。' };
     case 'bo3_30':
       return { feas:'SOON', msg:'解完「擂台常客」後持續打 Bo3 累積到 30 勝。' };
+    case 'tower_10':
+      return { feas:'NOW', msg:'立即可解！直接進機器人開爬塔模式推到第 10 層建立首個紀錄點。' };
+    case 'tower_50':
+      return state.totalPP >= 8000
+        ? { feas:'NOW', msg:`以目前 ${state.totalPP.toFixed(0)} pp 實力非常有機會直接推進到第 50 層，立刻去爬塔試試！` }
+        : { feas:'SOON', msg:'隨能力提升逐步推進爬塔至第 50 層。' };
+    case 'tower_100':
+      return state.totalPP >= 11000
+        ? { feas:'SOON', msg:`目前 ${state.totalPP.toFixed(0)} pp，可先推進高塔測看看卡在第幾層再針對短板補能力。` }
+        : { feas:'HARD', msg:'需先提升中後期九軸實力再挑戰第 100 層。' };
+    case 'tower_160':
+      return { feas:'HARD', msg:'全 160 層制霸為後期頂尖終局目標，建議雙 15 段解鎖第 3 天賦格後再全力攻略。' };
     case 'fc_high':
       return {
         feas:'NOW',
@@ -3818,7 +3858,7 @@ function renderAchievements() {
   const soonCnt = evals.filter(x => !x.done && x.ev.feas === 'SOON').length;
   const hardCnt = evals.filter(x => !x.done && x.ev.feas === 'HARD').length;
   document.getElementById('ach-summary').innerHTML =
-    `目前進度 <b>${state.achDone || unlockedSet.size} / ${state.achTotal || 69}</b> ｜ 剩餘可攻略：<b style="color:var(--green);">🟢 立即可解 ${nowCnt}</b> · <b style="color:var(--gold);">🟡 近期/控數值 ${soonCnt}</b> · <b style="color:var(--red);">🔴 數值未到 ${hardCnt}</b>`;
+    `目前進度 <b>${state.achDone || unlockedSet.size} / ${state.achTotal || 73}</b> ｜ 剩餘可攻略：<b style="color:var(--green);">🟢 立即可解 ${nowCnt}</b> · <b style="color:var(--gold);">🟡 近期/控數值 ${soonCnt}</b> · <b style="color:var(--red);">🔴 數值未到 ${hardCnt}</b>`;
 
   const order = { NOW: 0, SOON: 1, HARD: 2, DONE: 3 };
   let rows = evals.filter(x => {
@@ -3861,7 +3901,7 @@ document.getElementById('ach-list').addEventListener('change', e => {
   const has = state.unlockedAchs.includes(aid);
   if (e.target.checked && !has) {
     state.unlockedAchs.push(aid);
-    state.achDone = Math.min(state.achTotal || 69, (state.achDone || 0) + 1);
+    state.achDone = Math.min(state.achTotal || 73, (state.achDone || 0) + 1);
   } else if (!e.target.checked && has) {
     state.unlockedAchs = state.unlockedAchs.filter(x => x !== aid);
     state.achDone = Math.max(0, (state.achDone || 0) - 1);
