@@ -1313,62 +1313,77 @@ function dedupeState(st) {
   return { removedHist, removedMaps };
 }
 
-function loadState() {
+function extractDanSymbol(name) {
+  const m = String(name || '').match(/(夜|闇|夢|γ|δ|ε|ζ|η|θ|alpha|beta|gamma|delta|epsilon|zeta|eta|theta|yoru|yami|yume)/i);
+  return m ? m[1].toLowerCase() : '';
+}
+
+function mergeLoadedState(parsed) {
   const def = getDefaultState();
   dedupeState(def);
+  if (!parsed || typeof parsed !== 'object') return def;
+  const merged = Object.assign({}, def, parsed);
+  // Auto-merge newly added verified maps without losing user's saved PBs or custom maps
+  if (Array.isArray(parsed.maps)) {
+    const seen = new Set(parsed.maps.map(m => `${m.bid}|${canonMod(m.mod)}`));
+    const combined = [...parsed.maps];
+    for (const dm of def.maps) {
+      const key = `${dm.bid}|${canonMod(dm.mod)}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        combined.push(dm);
+      }
+    }
+    merged.maps = combined;
+  }
+  merged.version = def.version;
+  if (!parsed.cmdPrefix || parsed.cmdPrefix === '!遊玩') merged.cmdPrefix = '!play';
+
+  // Enrich saved Dans with ManiaTracker MSD metadata & merge Greek-symbol / legacy Dan entries cleanly
+  if (Array.isArray(parsed.dans)) {
+    const mergedDans = [];
+    const consumed = new Set();
+    for (const dd of def.dans) {
+      const ddSym = extractDanSymbol(dd.name);
+      const prevIdx = parsed.dans.findIndex((x, idx) =>
+        !consumed.has(idx) && (
+          x.id === dd.id ||
+          (dd.bid && String(x.bid) === String(dd.bid)) ||
+          (ddSym && extractDanSymbol(x.name) === ddSym && (!!x.isLN === !!dd.isLN))
+        )
+      );
+      if (prevIdx >= 0) {
+        consumed.add(prevIdx);
+        const prev = parsed.dans[prevIdx];
+        mergedDans.push({
+          ...dd,
+          bestAcc: Math.max(dd.bestAcc || 0, prev.bestAcc || 0),
+          lastAcc: prev.lastAcc ?? dd.lastAcc,
+          passed: !!(prev.passed || dd.passed)
+        });
+      } else {
+        mergedDans.push(dd);
+      }
+    }
+    const obsoleteIds = new Set(['1855680', '1855682']);
+    parsed.dans.forEach((pd, idx) => {
+      if (consumed.has(idx) || obsoleteIds.has(String(pd.bid || ''))) return;
+      mergedDans.push(pd);
+    });
+    merged.dans = mergedDans;
+  }
+  if (!Array.isArray(merged.unlockedAchs)) merged.unlockedAchs = [];
+  dedupeState(merged);
+  return merged;
+}
+
+function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return def;
-    const parsed = JSON.parse(raw);
-    const merged = Object.assign(def, parsed);
-    // Auto-merge newly added verified maps without losing user's saved PBs or custom maps
-    if (Array.isArray(parsed.maps)) {
-      const seen = new Set(parsed.maps.map(m => `${m.bid}|${canonMod(m.mod)}`));
-      const combined = [...parsed.maps];
-      for (const dm of def.maps) {
-        const key = `${dm.bid}|${canonMod(dm.mod)}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          combined.push(dm);
-        }
-      }
-      merged.maps = combined;
-      merged.version = def.version;
-    }
-    if (!parsed.cmdPrefix || parsed.cmdPrefix === '!遊玩') {
-      merged.cmdPrefix = '!play';
-    }
-    // Enrich saved Dans with ManiaTracker MSD metadata & add future 14-15th Dans without overwriting user's bestAcc/passed
-    if (Array.isArray(parsed.dans)) {
-      const mergedDans = [];
-      for (const dd of def.dans) {
-        const prev = parsed.dans.find(x => x.id === dd.id || (dd.bid && String(x.bid) === String(dd.bid)));
-        if (prev) {
-          mergedDans.push({
-            ...dd,
-            bestAcc: Math.max(dd.bestAcc || 0, prev.bestAcc || 0),
-            lastAcc: prev.lastAcc ?? dd.lastAcc,
-            passed: !!(prev.passed || dd.passed)
-          });
-        } else {
-          mergedDans.push(dd);
-        }
-      }
-      // Keep any custom user-imported Dans not in def.dans (skip obsolete Reform placeholder IDs 1855680/1855682)
-      const obsoleteIds = new Set(['1855680', '1855682']);
-      for (const pd of parsed.dans) {
-        if (obsoleteIds.has(String(pd.bid || ''))) continue;
-        if (!mergedDans.some(x => x.id === pd.id || (pd.bid && String(x.bid) === String(pd.bid)))) {
-          mergedDans.push(pd);
-        }
-      }
-      merged.dans = mergedDans;
-    }
-    if (!Array.isArray(merged.unlockedAchs)) merged.unlockedAchs = [];
-    dedupeState(merged);
-    return merged;
+    if (!raw) { const def = getDefaultState(); dedupeState(def); return def; }
+    return mergeLoadedState(JSON.parse(raw));
   } catch (e) {
-    return def;
+    const def = getDefaultState(); dedupeState(def); return def;
   }
 }
 function saveState() {
@@ -1803,8 +1818,9 @@ function predictDan(d, isHighRoll = false, statOverride = null, periphOverride =
 
   const val = 10.8 * d.sunny - 8.65;
   const gap = val - effPower + lenPen + odPen;
-  const over = Math.max(0, gap - 1.0);
-  let a320 = 0.962 - 0.0039 * gap - 0.00027 * over * over;
+  const over = Math.min(16.0, Math.max(0, gap - 1.0));
+  const tail = Math.max(0, gap - 17.0);
+  let a320 = 0.962 - 0.0039 * gap - 0.00027 * over * over - 0.0022 * tail;
   if (hasTalent('v2judge') && d.isLN) a320 += 0.0045;
   if (hasTalent('bigheart')) a320 += 0.0035;
   const rollBoost = isHighRoll ? (hasTalent('hunter') ? 0.014 : 0.010) : 0;
@@ -2597,15 +2613,17 @@ function parseDiscordText(raw, forceOverwrite = false) {
       });
     }
     const isLN = /LN|長條/i.test(danName);
+    const danSym = extractDanSymbol(danName);
     let target = state.dans.find(d =>
       (bid && String(d.bid) === bid) ||
       d.name === danName ||
       d.name.includes(danName) ||
-      danName.includes(d.name)
+      danName.includes(d.name) ||
+      (danSym && extractDanSymbol(d.name) === danSym && (!!d.isLN === isLN))
     );
     if (!target) {
       target = {
-        id: 'dan_' + normalizeTitle(danName),
+        id: 'dan_' + (danName.replace(/[^a-zA-Z0-9\u0370-\u03ff\u4e00-\u9fff]+/g, '').toLowerCase() || Date.now()),
         name: danName,
         bid,
         sunny,
@@ -3067,11 +3085,10 @@ document.getElementById('file-import-json').addEventListener('change', e => {
   const r = new FileReader();
   r.onload = () => {
     try {
-      state = Object.assign(getDefaultState(), JSON.parse(r.result));
-      dedupeState(state);
+      state = mergeLoadedState(JSON.parse(r.result));
       ensureHistorySnapshots();
       renderAll();
-      showToast('已成功還原 JSON 備份！');
+      showToast('已成功還原 JSON 備份（已自動合併最新段位與圖庫）！');
     } catch (err) {
       alert('JSON 格式錯誤：' + err.message);
     }
