@@ -1640,31 +1640,43 @@ function buildBPProfile() {
     }
   }
   const tracked = [...bestByBid.values()].sort((a, b) => b.pp - a.pp);
-  let trackedWeighted = 0;
-  tracked.forEach((b, i) => { trackedWeighted += b.pp * Math.pow(0.95, i); });
-  // Estimate unlogged tail BPs smoothly so weighted total matches state.totalPP
-  const remPP = Math.max(0, (Number(state.totalPP) || 0) - trackedWeighted);
-  const startIdx = tracked.length;
-  let tailWeightSum = 0;
-  for (let i = startIdx; i < 100; i++) tailWeightSum += Math.pow(0.95, i);
-  const tailAvg = tailWeightSum > 0 ? (remPP / tailWeightSum) : 0;
-  const fullPPs = tracked.map(t => t.pp);
-  if (tailAvg > 20) {
-    const capTop = tracked.length ? Math.min(tracked[tracked.length - 1].pp, tailAvg * 1.15) : tailAvg;
-    for (let i = startIdx; i < 100; i++) {
-      const frac = (i - startIdx) / Math.max(1, 99 - startIdx);
-      fullPPs.push(Math.max(50, capTop * (1 - 0.25 * frac)));
+  const trackedPPs = tracked.map(t => t.pp);
+  const weightedSum = arr => {
+    let s = 0;
+    const lim = Math.min(100, arr.length);
+    for (let i = 0; i < lim; i++) s += arr[i] * Math.pow(0.95, i);
+    return s;
+  };
+  const trackedWeighted = weightedSum(trackedPPs);
+  const targetTotal = Number(state.totalPP) || 0;
+  let fullPPs = trackedPPs.slice(0, 100);
+  let tailAvg = 0;
+  if (targetTotal > trackedWeighted + 1) {
+    // Solve smooth unlogged BP curve via binary search so sorted top-100 matches state.totalPP cleanly
+    const rankedCnt = Number(state.rankedCount) || 0;
+    const nSyn = Math.max(1, Math.min(100, rankedCnt > tracked.length ? (rankedCnt - tracked.length) : 100));
+    let lo = 0, hi = Math.max(2000, targetTotal / 5);
+    for (let it = 0; it < 34; it++) {
+      const mid = 0.5 * (lo + hi);
+      const comb = [...trackedPPs];
+      for (let k = 0; k < nSyn; k++) {
+        const frac = nSyn > 1 ? k / (nSyn - 1) : 0;
+        comb.push(mid * (1 - 0.35 * frac));
+      }
+      comb.sort((a, b) => b - a);
+      if (weightedSum(comb) < targetTotal) lo = mid; else hi = mid;
     }
-    // Scale tail so weighted sum aligns cleanly with state.totalPP
-    let curTailSum = 0;
-    for (let i = startIdx; i < fullPPs.length; i++) curTailSum += fullPPs[i] * Math.pow(0.95, i);
-    if (curTailSum > 0) {
-      const sc = remPP / curTailSum;
-      for (let i = startIdx; i < fullPPs.length; i++) fullPPs[i] *= sc;
+    const S = 0.5 * (lo + hi);
+    const comb = [...trackedPPs];
+    for (let k = 0; k < nSyn; k++) {
+      const frac = nSyn > 1 ? k / (nSyn - 1) : 0;
+      comb.push(S * (1 - 0.35 * frac));
     }
+    comb.sort((a, b) => b - a);
+    fullPPs = comb.slice(0, 100);
+    tailAvg = S * (nSyn > 1 ? 0.825 : 1.0);
   }
-  let baseTotal = 0;
-  fullPPs.forEach((pp, i) => { baseTotal += pp * Math.pow(0.95, i); });
+  const baseTotal = weightedSum(fullPPs);
   return { tracked, bestByBid, fullPPs, baseTotal, trackedWeighted, tailAvg };
 }
 
