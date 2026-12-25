@@ -251,7 +251,6 @@
         <div id="stats-editor"></div>
         <div id="tp-advice" class="note" style="margin-top:10px;border-left-color:var(--green);background:rgba(16,185,129,.1);"></div>
         <div id="gp-advice" class="note warn"></div>
-        <div id="parity-box" class="note"></div>
       </div>
 
       <!-- Right: Radar & Talents -->
@@ -1514,8 +1513,16 @@ function getHistoryMeanA320(h) {
   return bestA;
 }
 
+let _calibCacheVal = null;
+let _danPlanCache = new Map();
+function invalidateMathCaches() {
+  _calibCacheVal = null;
+  _danPlanCache.clear();
+}
+
 function getCalibOffset() {
   if (!state.autoCalib) return 0;
+  if (_calibCacheVal !== null) return _calibCacheVal;
   // Compare non-HR normal history runs using unbiased mean a320 (never inflated by best-of-10 peaks)
   const diffs = [];
   for (const h of state.history) {
@@ -1525,9 +1532,10 @@ function getCalibOffset() {
     const raw = rawPredictA320({ sun:h.sun, mod:h.mod, lenSec:h.lenSec || 300, ln:h.ln ?? 50, core:h.core || ['CRD','REL'] });
     diffs.push(realA - raw.a320);
   }
-  if (!diffs.length) return 0;
+  if (!diffs.length) { _calibCacheVal = 0; return 0; }
   const mean = diffs.reduce((a, b) => a + b, 0) / diffs.length;
-  return Math.max(-0.025, Math.min(0.025, mean));
+  _calibCacheVal = Math.max(-0.025, Math.min(0.025, mean));
+  return _calibCacheVal;
 }
 
 function getMapEmpiricalProfile(mapObj) {
@@ -1818,11 +1826,15 @@ function getDailyTPIncome() {
 }
 
 function computeCheapestDanPlan(d, isHighRoll = false, periphOverride = null) {
+  const cacheKey = !periphOverride ? `${d.id || d.name}|${isHighRoll ? 1 : 0}` : null;
+  if (cacheKey && _danPlanCache.has(cacheKey)) return _danPlanCache.get(cacheKey);
   const sim = { ...state.stats };
   const start = { ...state.stats };
   const basePred = predictDan(d, isHighRoll, sim, periphOverride);
   if (basePred.acc >= d.targetAcc) {
-    return { alreadyPass: true, reachable: true, totalTP: 0, days: 0, steps: [], finalAcc: basePred.acc };
+    const res0 = { alreadyPass: true, reachable: true, totalTP: 0, days: 0, steps: [], finalAcc: basePred.acc };
+    if (cacheKey) _danPlanCache.set(cacheKey, res0);
+    return res0;
   }
   const weights = basePred.weights || {};
   const candKeys = Object.keys(weights).filter(k => weights[k] > 0);
@@ -1862,7 +1874,7 @@ function computeCheapestDanPlan(d, isHighRoll = false, periphOverride = null) {
     .sort((a, b) => b.added - a.added);
   const daily = getDailyTPIncome();
   const netTP = Math.max(0, totalTP - (state.tp || 0));
-  return {
+  const outPlan = {
     alreadyPass: false,
     reachable: curAcc >= d.targetAcc - 0.005,
     totalTP,
@@ -1872,16 +1884,22 @@ function computeCheapestDanPlan(d, isHighRoll = false, periphOverride = null) {
     steps,
     finalAcc: curAcc
   };
+  if (cacheKey) _danPlanCache.set(cacheKey, outPlan);
+  return outPlan;
 }
 
 function getBestPeriphSaverForDan(d, basePlan) {
   if (!basePlan || basePlan.alreadyPass || !basePlan.reachable) return null;
+  if (d.future && basePlan.totalTP > 2500) return null;
   const w = d.weights || predictDan(d).weights || {};
+  // Only test top 3 highest-weight unmaxed peripherals for this Dan (fast & optimal)
+  const candPeriphs = STATS
+    .filter(s => state.periphs[s.key] < 4 && (w[s.key] || 0) > 0)
+    .sort((a, b) => (w[b.key] || 0) / PERIPH_COST[state.periphs[b.key] + 1] - (w[a.key] || 0) / PERIPH_COST[state.periphs[a.key] + 1])
+    .slice(0, 3);
   let best = null;
-  for (const s of STATS) {
+  for (const s of candPeriphs) {
     const st = state.periphs[s.key];
-    if (st >= 4) continue;
-    if (!(w[s.key] > 0)) continue;
     const costGP = PERIPH_COST[st + 1];
     const nextP = { ...state.periphs, [s.key]: st + 1 };
     const altPlan = computeCheapestDanPlan(d, false, nextP);
@@ -2006,7 +2024,6 @@ function renderStatsEditor() {
   container.innerHTML = STATS.map(s => {
     const lv = state.stats[s.key];
     const st = state.periphs[s.key];
-    const isEven = lv % 2 === 0;
     const starsHtml = [1, 2, 3, 4].map(i =>
       `<span class="star ${i <= st ? 'on' : ''}" data-pstat="${s.key}" data-pstar="${i}" title="設為 ${i} 階 (+${PERIPH_BONUS[i]})">★</span>`
     ).join('');
@@ -2015,7 +2032,6 @@ function renderStatsEditor() {
       <div class="stat-row" title="${s.desc}">
         <div class="stat-name">
           ${s.key} ${s.zh}
-          <span class="${isEven ? 'parity-even' : 'parity-odd'}">${isEven ? '偶' : '奇'}</span>
           <small>${s.periph} (${nextCost})</small>
         </div>
         <input type="range" min="1" max="100" value="${lv}" data-rstat="${s.key}" />
@@ -2073,14 +2089,6 @@ function renderStatsEditor() {
   } else {
     document.getElementById('gp-advice').innerHTML = `👑 <b>外設已全數 36 / 36 滿階！</b>`;
   }
-
-  // Parity / Symmetric Aesthetic tracker
-  const oddStats = STATS.filter(s => state.stats[s.key] % 2 !== 0);
-  const sumLv = STATS.reduce((acc, s) => acc + state.stats[s.key], 0);
-  const oddCost = oddStats.reduce((acc, s) => acc + estimateTPCost(state.stats[s.key], s.key), 0);
-  document.getElementById('parity-box').innerHTML = oddStats.length === 0
-    ? `✅ <b>九軸全為雙數！</b>（總和 <code>${sumLv}</code>）`
-    : `📐 <b>九軸奇偶狀態</b>：目前總和 <code>${sumLv}</code>，還有 <b>${oddStats.length} 項奇數</b>（${oddStats.map(s => `${s.key} ${state.stats[s.key]}`).join(' / ')}），全部 +1 變雙數預估約需 <code>${oddCost} TP</code>。`;
 
   renderRadar(effAll);
   renderCliffChart();
@@ -2909,14 +2917,24 @@ function parseDiscordText(raw, forceOverwrite = false) {
   return { updated, skippedDup, logs };
 }
 
-// ==================== MASTER RENDER & EVENTS ====================
+// ==================== MASTER RENDER & EVENTS (LAZY PER-TAB + CACHED) ====================
+let _activeTab = 'profile';
+const _dirtyTabs = { profile: true, maps: true, dan: true, ach: true };
+
+function renderTabIfDirty(tab) {
+  if (!_dirtyTabs[tab]) return;
+  _dirtyTabs[tab] = false;
+  if (tab === 'profile') { renderStatsEditor(); renderTalents(); }
+  else if (tab === 'maps') renderMapsTable();
+  else if (tab === 'dan') renderDanAndHistory();
+  else if (tab === 'ach') renderAchievements();
+}
+
 function renderAll() {
+  invalidateMathCaches();
+  _dirtyTabs.profile = _dirtyTabs.maps = _dirtyTabs.dan = _dirtyTabs.ach = true;
   renderHeader();
-  renderStatsEditor();
-  renderTalents();
-  renderMapsTable();
-  renderDanAndHistory();
-  renderAchievements();
+  renderTabIfDirty(_activeTab);
   saveState();
 }
 
@@ -2926,7 +2944,9 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
     document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
     btn.classList.add('active');
-    document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+    _activeTab = btn.dataset.tab;
+    document.getElementById('tab-' + _activeTab).classList.add('active');
+    renderTabIfDirty(_activeTab);
   });
 });
 
@@ -2936,10 +2956,14 @@ document.getElementById('in-tp').addEventListener('change', e => { state.tp = Ma
 document.getElementById('in-totalpp').addEventListener('change', e => { state.totalPP = Math.max(0, parseFloat(e.target.value) || 0); renderAll(); });
 document.getElementById('radar-ctx').addEventListener('change', () => renderStatsEditor());
 
+let _statRaf = null;
 document.getElementById('stats-editor').addEventListener('input', e => {
   const rk = e.target.dataset.rstat, nk = e.target.dataset.nstat;
-  if (rk) { state.stats[rk] = Math.min(100, Math.max(1, parseInt(e.target.value, 10) || 1)); renderAll(); }
-  if (nk) { state.stats[nk] = Math.min(100, Math.max(1, parseInt(e.target.value, 10) || 1)); renderAll(); }
+  const key = rk || nk;
+  if (!key) return;
+  state.stats[key] = Math.min(100, Math.max(1, parseInt(e.target.value, 10) || 1));
+  if (_statRaf) cancelAnimationFrame(_statRaf);
+  _statRaf = requestAnimationFrame(() => { _statRaf = null; renderAll(); });
 });
 document.getElementById('stats-editor').addEventListener('click', e => {
   const pk = e.target.dataset.pstat, ps = e.target.dataset.pstar;
@@ -3110,42 +3134,45 @@ async function fetchLiveManiaFarmer() {
     let added = 0, updated = 0, totalFetched = 0;
     const byKey = new Map(state.maps.map(m => [`${m.bid}|${canonMod(m.mod)}`, m]));
 
+    const tasks = [];
     for (const q of queries) {
       for (let page = 1; page <= q.pages; page++) {
         const qs = `?mods=${encodeURIComponent(q.mfMod)}&status=ranked&starBands=${encodeURIComponent(q.bands)}&sort=delta&dir=desc&page=${page}&pageSize=100`;
-        const resp = await fetch('/api/maniafarmer' + qs);
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const data = await resp.json();
-        const rows = Array.isArray(data.rows) ? data.rows : [];
-        if (!rows.length) break;
-        totalFetched += rows.length;
-        for (const r of rows) {
-          const off = Number(r.officialStar);
-          const sun = Number(r.reworkStar);
-          if (!r.id || !isFinite(off) || !isFinite(sun)) continue;
-          if (off - sun < 0.05) continue; // Only keep positive-delta PP farm maps
-          const bid = String(r.id);
-          const key = `${bid}|${q.localMod}`;
-          const title = `${r.artist || ''} - ${r.title || ''} [${r.version || ''}]`.trim();
-          const len = formatSecToMMSS(r.length);
-          const ln = Math.round((Number(r.lnRatio) || 0) * 100);
-          const core = inferCoreFromAtlasRow(r);
-          const existing = byKey.get(key);
-          if (existing) {
-            existing.off = +off.toFixed(2);
-            existing.sun = +sun.toFixed(2);
-            existing.len = len;
-            existing.ln = ln;
-            if (existing.pbPP == null) existing.core = core;
-            updated++;
-          } else {
-            const nm = { bid, title, mod: q.localMod, off: +off.toFixed(2), sun: +sun.toFixed(2), len, ln, core, notes: 3500, pbPP: null, pbAcc: null };
-            state.maps.push(nm);
-            byKey.set(key, nm);
-            added++;
-          }
+        tasks.push(
+          fetch('/api/maniafarmer' + qs)
+            .then(resp => { if (!resp.ok) throw new Error(`HTTP ${resp.status}`); return resp.json(); })
+            .then(data => ({ q, rows: Array.isArray(data.rows) ? data.rows : [] }))
+        );
+      }
+    }
+    const results = await Promise.all(tasks);
+    for (const { q, rows } of results) {
+      totalFetched += rows.length;
+      for (const r of rows) {
+        const off = Number(r.officialStar);
+        const sun = Number(r.reworkStar);
+        if (!r.id || !isFinite(off) || !isFinite(sun)) continue;
+        if (off - sun < 0.05) continue; // Only keep positive-delta PP farm maps
+        const bid = String(r.id);
+        const key = `${bid}|${q.localMod}`;
+        const title = `${r.artist || ''} - ${r.title || ''} [${r.version || ''}]`.trim();
+        const len = formatSecToMMSS(r.length);
+        const ln = Math.round((Number(r.lnRatio) || 0) * 100);
+        const core = inferCoreFromAtlasRow(r);
+        const existing = byKey.get(key);
+        if (existing) {
+          existing.off = +off.toFixed(2);
+          existing.sun = +sun.toFixed(2);
+          existing.len = len;
+          existing.ln = ln;
+          if (existing.pbPP == null) existing.core = core;
+          updated++;
+        } else {
+          const nm = { bid, title, mod: q.localMod, off: +off.toFixed(2), sun: +sun.toFixed(2), len, ln, core, notes: 3500, pbPP: null, pbAcc: null };
+          state.maps.push(nm);
+          byKey.set(key, nm);
+          added++;
         }
-        if (page >= (data.totalPages || 1)) break;
       }
     }
 
@@ -3723,6 +3750,18 @@ function evaluateAchievement(a) {
       return hasTalent('hunter')
         ? { feas:'NOW', msg:'立即可蹲！你已裝備「💎 裝備獵人」（稀有大獎率加倍），每次都用「10 連」刷 Ranked 圖，出一次「稀有大獎 ×3」即解鎖！' }
         : { feas:'SOON', msg:'裝備「💎 裝備獵人」並改用 10 連刷 Ranked 圖可大幅提高單次中 ×3 大獎的機率。' };
+    case 'symmetric': {
+      const oddStats = STATS.filter(s => state.stats[s.key] % 2 !== 0);
+      const sumLv = STATS.reduce((acc, s) => acc + state.stats[s.key], 0);
+      const oddCost = oddStats.reduce((acc, s) => acc + estimateTPCost(state.stats[s.key], s.key), 0);
+      if (oddStats.length === 0) {
+        return { feas: sumLv >= 360 ? 'NOW' : 'SOON', msg:`九軸目前皆為雙數（總等級 ${sumLv}）！${sumLv < 360 ? '持續成對升級讓總等級跨過門檻即可。' : '已達對稱條件！'}` };
+      }
+      return {
+        feas: oddCost <= 150 ? 'NOW' : 'SOON',
+        msg:`目前總等級 ${sumLv}，還有 ${oddStats.length} 項為奇數（${oddStats.map(s => `${s.key} ${state.stats[s.key]}`).join(' / ')}），全部 +1 湊成雙數約需 ${oddCost} TP！`
+      };
+    }
     case 'broke_god': {
       if (!hasMaxGear) return { feas:'HARD', msg:'需先把任一件外設升到 4★ MAX，再把剩餘 GP 剛好花到剩 0 GP。' };
       const targets = [200, 350, 750];
