@@ -1297,8 +1297,30 @@ function dedupeState(st) {
 }
 
 function extractDanSymbol(name) {
-  const m = String(name || '').match(/(夜風|破曉|暁|夕暮れ|夜|闇|夢|α|β|γ|δ|ε|ζ|η|θ|yokaze|yoake|yuugure|yoru|yami|yume|alpha|beta|gamma|delta|epsilon|zeta|eta|theta|10段|9段|8段|7段|6段|5段|4段|3段|2段|1段|10th|9th|8th|7th|6th|5th|4th|3rd|2nd|1st)/i);
-  return m ? m[1].toLowerCase() : '';
+  const s = String(name || '');
+  // 1. Named LN / Greek tiers first (check multi-char names before single-char, e.g. 夜風 before 夜!)
+  const named = [
+    [/夜風|yokaze/i, 'yokaze'],
+    [/破曉|破暁|暁|yoake/i, 'yoake'],
+    [/夕暮れ|夕暮|yuugure/i, 'yuugure'],
+    [/闇|yami/i, 'yami'],
+    [/夢|yume/i, 'yume'],
+    [/夜|yoru/i, 'yoru'],
+    [/α|\balpha\b/i, 'alpha'],
+    [/β|\bbeta\b/i, 'beta'],
+    [/γ|\bgamma\b/i, 'gamma'],
+    [/δ|\bdelta\b/i, 'delta'],
+    [/ε|\bepsilon\b/i, 'epsilon'],
+    [/ζ|\bzeta\b/i, 'zeta'],
+    [/η|\beta\b/i, 'eta'],
+    [/θ|\btheta\b/i, 'theta']
+  ];
+  for (const [re, key] of named) {
+    if (re.test(s)) return key;
+  }
+  // 2. Numeric tiers with non-digit boundary so "18段" never matches "8段"!
+  const numM = s.match(/(?:^|[^\d])(1[0-8]|[1-9])\s*(?:段|st|nd|rd|th)(?:$|[^a-z0-9])/i);
+  return numM ? ('t' + numM[1]) : '';
 }
 
 function mergeLoadedState(parsed) {
@@ -1322,31 +1344,29 @@ function mergeLoadedState(parsed) {
   merged.version = def.version;
   if (!parsed.cmdPrefix || parsed.cmdPrefix === '!遊玩') merged.cmdPrefix = '!play';
 
-  // Enrich saved Dans with ManiaTracker MSD metadata & merge Greek-symbol / legacy Dan entries cleanly
+  // Enrich saved Dans with ManiaTracker MSD metadata & merge ALL Greek-symbol / legacy duplicates cleanly
   if (Array.isArray(parsed.dans)) {
     const mergedDans = [];
     const consumed = new Set();
     for (const dd of def.dans) {
       const ddSym = extractDanSymbol(dd.name);
-      const prevIdx = parsed.dans.findIndex((x, idx) =>
-        !consumed.has(idx) && (
+      let bestAcc = dd.bestAcc || 0;
+      let lastAcc = dd.lastAcc;
+      let passed = !!dd.passed;
+      parsed.dans.forEach((x, idx) => {
+        if (consumed.has(idx)) return;
+        const match =
           x.id === dd.id ||
-          (dd.bid && String(x.bid) === String(dd.bid)) ||
-          (ddSym && extractDanSymbol(x.name) === ddSym && (!!x.isLN === !!dd.isLN))
-        )
-      );
-      if (prevIdx >= 0) {
-        consumed.add(prevIdx);
-        const prev = parsed.dans[prevIdx];
-        mergedDans.push({
-          ...dd,
-          bestAcc: Math.max(dd.bestAcc || 0, prev.bestAcc || 0),
-          lastAcc: prev.lastAcc ?? dd.lastAcc,
-          passed: !!(prev.passed || dd.passed)
-        });
-      } else {
-        mergedDans.push(dd);
-      }
+          (dd.bid && x.bid && String(x.bid) === String(dd.bid)) ||
+          (ddSym && extractDanSymbol(x.name) === ddSym && (!!x.isLN === !!dd.isLN));
+        if (match) {
+          consumed.add(idx);
+          if ((x.bestAcc || 0) > bestAcc) bestAcc = x.bestAcc;
+          if (x.lastAcc != null) lastAcc = x.lastAcc;
+          if (x.passed) passed = true;
+        }
+      });
+      mergedDans.push({ ...dd, bestAcc, lastAcc, passed });
     }
     const obsoleteIds = new Set(['1855680', '1855682']);
     parsed.dans.forEach((pd, idx) => {
