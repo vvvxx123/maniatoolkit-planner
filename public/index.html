@@ -410,10 +410,17 @@
     <div class="grid-2-eq">
       <div class="card">
         <h2>
-          <span>🏆 段位鍵型診斷＆通關模擬（Signicial Alternative ＋ LN Dan v2 完整系列）</span>
-          <label class="checkbox-pill" style="font-size:12px;">
-            <input type="checkbox" id="chk-future-dans" checked /> 顯示後續 14–18 段（闇/δ/夢/ε/ζ~θ）
-          </label>
+          <span>🏆 全段位鍵型診斷＆最省通關模擬（常規 1–18 段 ＋ LN 1–16 段）</span>
+          <span class="flex-row">
+            <select id="dan-track" style="padding:4px 8px;font-size:12px;">
+              <option value="ALL">全部段位 (34)</option>
+              <option value="REG">僅常規段位 (1~18段)</option>
+              <option value="LN">僅 LN 段位 (1~16段)</option>
+            </select>
+            <label class="checkbox-pill" style="font-size:12px;">
+              <input type="checkbox" id="dan-hide-passed" checked /> 隱藏已通關段位
+            </label>
+          </span>
         </h2>
         <div id="dan-box"></div>
       </div>
@@ -993,69 +1000,42 @@ function getDefaultState() {
     stats: { ACC:30, SPD:30, STA:30, JACK:30, CRD:30, REL:30, TECH:30, CON:30, FOC:30 },
     periphs: { ACC:0, SPD:0, STA:0, JACK:0, CRD:0, REL:0, TECH:0, CON:0, FOC:0 },
     dans: [
-      // === 目前挑戰中：13th Dan ===
-      {
-        id:'ln_night', name:'LN 13段・夜（Yoru｜LN Dan v2）', bid:'1862876', sunny:7.53, od:8.0, targetAcc:97.0, bestAcc:0,
-        core:['CRD','REL'], lenSec:608, lenStr:'10:08', lns:7677, isLN:true, tag:'LN 速度/全能',
-        msd:'總 33.0 ｜ LN 33.0 · 耐力 25.6 · 三押切 25.5 · 雙押切 25.5 · 技巧 25.4 · 切 24.1',
-        weights:{ CRD:0.23, REL:0.23, STA:0.15, SPD:0.10, TECH:0.10, FOC:0.08, CON:0.06, ACC:0.05 },
-        stages:[
-          'S1 Kyouki Ranmai (7.41★, LN 32.8 / 雙押切 24.9)',
-          'S2 Intersect Thunderbolt (7.19★, LN 技巧)',
-          'S3 Literal Crystal 1.15x (7.58★ 🔥魔王, LN 33.5 / 三押切 27.8 / 耐力 27.0)',
-          'S4 NEURO-CLOUD-9 (7.47★, 切 26.7 / 344bpm Release / 技巧 25.6)'
-        ]
-      },
-      {
-        id:'reg_gamma', name:'常規 13段・γ（Gamma｜Signicial Alt）', bid:'5640340', sunny:7.60, od:9.0, targetAcc:96.0, bestAcc:0,
-        core:['STA','SPD'], lenSec:574, lenStr:'9:34', lns:224, isLN:false, tag:'耐力 / 高速切 (OD 9.0)',
-        msd:'總 30.5 ｜ 耐力 29.5 · 三押切 29.4 · 雙押切 29.0 · 技巧 28.7 · 切 27.0 · 大疊 23.1',
-        weights:{ STA:0.24, SPD:0.22, TECH:0.19, FOC:0.11, ACC:0.10, CON:0.08, JACK:0.06 }
-      },
-      // === 後續進階：14th–15th Dan（雙 15 段解鎖第 3 天賦格） ===
-      {
-        id:'ln_yami', name:'LN 14段・闇（Yami｜LN Dan v2）', bid:'2332319', sunny:7.97, od:8.5, targetAcc:97.0, bestAcc:0,
-        core:['CRD','REL'], lenSec:560, lenStr:'9:20', lns:7632, isLN:true, future:true, tag:'LN 全能/速度 (OD 8.5)',
-        msd:'總 34.3 ｜ LN 34.3 · 耐力 27.6 · 技巧 27.5 · 雙押切 26.3 · 三押切 26.2 · 切 25.8',
-        weights:{ CRD:0.23, REL:0.23, STA:0.15, TECH:0.12, SPD:0.09, FOC:0.07, ACC:0.06, CON:0.05 }
-      },
-      {
-        id:'reg_delta', name:'常規 14段・δ（Delta｜Signicial Alt）', bid:'5638383', sunny:8.19, od:9.0, targetAcc:96.0, bestAcc:0,
-        core:['TECH','STA'], lenSec:464, lenStr:'7:44', lns:346, isLN:false, future:true, tag:'技 / 耐力 / 切 (OD 9.0)',
-        msd:'總 31.3 ｜ 技巧 30.6 · 耐力 30.0 · 切 29.9 · 雙押切 29.3 · 大疊 27.0 · 三押切 25.1',
-        weights:{ TECH:0.24, STA:0.22, SPD:0.20, ACC:0.11, JACK:0.09, FOC:0.08, CON:0.06 }
-      },
-      {
-        id:'ln_yume', name:'LN 15段・夢（Yume｜解鎖第 3 格）', bid:'2332320', sunny:8.37, od:8.5, targetAcc:97.0, bestAcc:0,
-        core:['CRD','REL'], lenSec:727, lenStr:'12:07', lns:10829, isLN:true, future:true, tag:'LN 技巧/牆 (OD 8.5)',
-        msd:'總 36.8 ｜ LN 36.8 · 耐力 29.2 · 技巧 29.0 · 切 27.5 · 雙押切 27.5 · 三押切 26.4',
-        weights:{ CRD:0.23, REL:0.23, STA:0.16, TECH:0.11, FOC:0.09, SPD:0.07, ACC:0.06, CON:0.05 }
-      },
-      {
-        id:'reg_epsilon', name:'常規 15段・ε（Epsilon｜Signicial Alt｜解鎖第 3 格）', bid:'5638382', sunny:8.87, od:9.0, targetAcc:96.0, bestAcc:0,
-        core:['TECH','STA'], lenSec:648, lenStr:'10:48', lns:236, isLN:false, future:true, tag:'技 / 耐力 / 切 (OD 9.0)',
-        msd:'總 35.6 ｜ 技巧 34.4 · 耐力 34.4 · 切 34.2 · 三押切 33.1 · 雙押切 27.5 · 大疊 27.2',
-        weights:{ TECH:0.23, STA:0.23, SPD:0.22, ACC:0.10, FOC:0.10, CON:0.06, JACK:0.06 }
-      },
-      // === 常規高塔終極挑戰：Signicial Extra Courses (16th–18th) ===
-      {
-        id:'reg_zeta', name:'常規 16段・ζ（Zeta｜Signicial Extra）', bid:'5370092', sunny:9.41, od:9.0, targetAcc:96.0, bestAcc:0,
-        core:['SPD','TECH'], lenSec:504, lenStr:'8:24', lns:229, isLN:false, future:true, tag:'切 / 技 / 三押切 (OD 9.0)',
-        msd:'總 36.4 ｜ 切 35.5 · 技巧 35.1 · 三押切 34.5 · 耐力 34.2 · 大疊 29.9',
-        weights:{ SPD:0.25, TECH:0.22, STA:0.20, ACC:0.10, JACK:0.09, FOC:0.08, CON:0.06 }
-      },
-      {
-        id:'reg_eta', name:'常規 17段・η（Eta｜Signicial Extra）', bid:'5597992', sunny:10.01, od:9.0, targetAcc:96.0, bestAcc:0,
-        core:['STA','SPD'], lenSec:621, lenStr:'10:21', lns:141, isLN:false, future:true, tag:'耐力 / 切 / 技 (OD 9.0)',
-        msd:'總 40.3 ｜ 耐力 39.2 · 切 39.0 · 技巧 38.9 · 三押切 32.9 · 大疊 32.3',
-        weights:{ STA:0.24, SPD:0.23, TECH:0.21, ACC:0.10, FOC:0.09, JACK:0.07, CON:0.06 }
-      },
-      {
-        id:'reg_theta', name:'常規 18段・θ（Theta｜Signicial Extra 頂層）', bid:'5680925', sunny:10.47, od:9.0, targetAcc:96.0, bestAcc:0,
-        core:['STA','JACK'], lenSec:914, lenStr:'15:14', lns:129, isLN:false, future:true, tag:'耐力 / 大疊 (OD 9.0)',
-        msd:'總 41.2 ｜ 耐力 40.4 · 大疊 40.2 · 技巧 38.4 · 切 38.1 · 三押切 32.3',
-        weights:{ STA:0.24, JACK:0.20, TECH:0.18, SPD:0.14, FOC:0.10, ACC:0.08, CON:0.06 }
-      }
+      // === 常規段位 1–10 段 (Reform) + 11–15 段 (Signicial Alt) + 16–18 段 (Signicial Extra) ===
+      { id:'reg_1',  tier:1,  name:'常規 1段（1st Dan）', bid:'2259503', sunny:3.35, od:7.5, targetAcc:96.0, bestAcc:0, core:['STA','SPD'], lenSec:449, lenStr:'7:29', isLN:false, tag:'入門常規 (OD 7.5)', weights:{ STA:0.25, SPD:0.25, TECH:0.15, ACC:0.12, CON:0.10, FOC:0.07, JACK:0.06 } },
+      { id:'reg_2',  tier:2,  name:'常規 2段（2nd Dan）', bid:'2259504', sunny:3.75, od:7.5, targetAcc:96.0, bestAcc:0, core:['STA','SPD'], lenSec:458, lenStr:'7:38', isLN:false, tag:'基礎常規 (OD 7.5)', weights:{ STA:0.25, SPD:0.24, TECH:0.16, ACC:0.12, CON:0.10, FOC:0.07, JACK:0.06 } },
+      { id:'reg_3',  tier:3,  name:'常規 3段（3rd Dan）', bid:'2259505', sunny:4.05, od:7.5, targetAcc:96.0, bestAcc:0, core:['STA','SPD'], lenSec:453, lenStr:'7:33', isLN:false, tag:'基礎常規 (OD 7.5)', weights:{ STA:0.24, SPD:0.24, TECH:0.16, ACC:0.12, CON:0.10, FOC:0.07, JACK:0.07 } },
+      { id:'reg_4',  tier:4,  name:'常規 4段（4th Dan）', bid:'2259506', sunny:4.45, od:8.0, targetAcc:96.0, bestAcc:0, core:['STA','SPD'], lenSec:566, lenStr:'9:26', isLN:false, tag:'進階常規 (OD 8.0)', weights:{ STA:0.25, SPD:0.23, TECH:0.16, ACC:0.11, CON:0.09, FOC:0.09, JACK:0.07 } },
+      { id:'reg_5',  tier:5,  name:'常規 5段（5th Dan）', bid:'2259507', sunny:4.75, od:8.0, targetAcc:96.0, bestAcc:0, core:['STA','SPD'], lenSec:489, lenStr:'8:09', isLN:false, tag:'進階常規 (OD 8.0)', weights:{ STA:0.24, SPD:0.23, TECH:0.17, ACC:0.11, CON:0.09, FOC:0.08, JACK:0.08 } },
+      { id:'reg_6',  tier:6,  name:'常規 6段（6th Dan）', bid:'2259540', sunny:5.05, od:8.0, targetAcc:96.0, bestAcc:0, core:['STA','SPD'], lenSec:474, lenStr:'7:54', isLN:false, tag:'中階常規 (OD 8.0)', weights:{ STA:0.24, SPD:0.23, TECH:0.17, ACC:0.11, CON:0.09, FOC:0.08, JACK:0.08 } },
+      { id:'reg_7',  tier:7,  name:'常規 7段（7th Dan）', bid:'2259541', sunny:5.45, od:8.5, targetAcc:96.0, bestAcc:0, core:['STA','SPD'], lenSec:552, lenStr:'9:12', isLN:false, tag:'中階常規 (OD 8.5)', weights:{ STA:0.24, SPD:0.22, TECH:0.18, ACC:0.11, CON:0.08, FOC:0.09, JACK:0.08 } },
+      { id:'reg_8',  tier:8,  name:'常規 8段（8th Dan）', bid:'2259542', sunny:5.75, od:8.5, targetAcc:96.0, bestAcc:0, core:['STA','SPD'], lenSec:452, lenStr:'7:32', isLN:false, tag:'中高常規 (OD 8.5)', weights:{ STA:0.24, SPD:0.22, TECH:0.18, ACC:0.11, CON:0.08, FOC:0.08, JACK:0.09 } },
+      { id:'reg_9',  tier:9,  name:'常規 9段（9th Dan）', bid:'2259543', sunny:6.05, od:8.5, targetAcc:96.0, bestAcc:0, core:['STA','SPD'], lenSec:497, lenStr:'8:17', isLN:false, tag:'高階常規 (OD 8.5)', weights:{ STA:0.24, SPD:0.22, TECH:0.19, ACC:0.11, CON:0.08, FOC:0.08, JACK:0.08 } },
+      { id:'reg_10', tier:10, name:'常規 10段（10th Dan｜解鎖第 2 格）', bid:'2259539', sunny:6.35, od:8.5, targetAcc:96.0, bestAcc:0, core:['STA','SPD'], lenSec:493, lenStr:'8:13', isLN:false, tag:'十段關隘 (OD 8.5)', weights:{ STA:0.24, SPD:0.22, TECH:0.19, ACC:0.11, CON:0.08, FOC:0.08, JACK:0.08 } },
+      { id:'reg_alpha', tier:11, name:'常規 11段・α（Alpha｜Signicial Alt）', bid:'5640338', sunny:6.65, od:9.0, targetAcc:96.0, bestAcc:0, core:['STA','SPD'], lenSec:460, lenStr:'7:40', isLN:false, tag:'希臘序章 (OD 9.0)', weights:{ STA:0.24, SPD:0.22, TECH:0.19, ACC:0.11, CON:0.08, FOC:0.08, JACK:0.08 } },
+      { id:'reg_beta',  tier:12, name:'常規 12段・β（Beta｜Signicial Alt）',  bid:'5640339', sunny:7.05, od:9.0, targetAcc:96.0, bestAcc:0, core:['STA','SPD'], lenSec:462, lenStr:'7:42', isLN:false, tag:'高速 / 疊鍵 (OD 9.0)', weights:{ STA:0.24, SPD:0.22, TECH:0.19, ACC:0.11, CON:0.08, FOC:0.08, JACK:0.08 } },
+      { id:'reg_gamma', tier:13, name:'常規 13段・γ（Gamma｜Signicial Alt）', bid:'5640340', sunny:7.60, od:9.0, targetAcc:96.0, bestAcc:0, core:['STA','SPD'], lenSec:574, lenStr:'9:34', isLN:false, tag:'耐力 / 高速切 (OD 9.0)', msd:'總 30.5 ｜ 耐力 29.5 · 三押切 29.4 · 雙押切 29.0 · 技巧 28.7 · 切 27.0 · 大疊 23.1', weights:{ STA:0.24, SPD:0.22, TECH:0.19, FOC:0.11, ACC:0.10, CON:0.08, JACK:0.06 } },
+      { id:'reg_delta', tier:14, name:'常規 14段・δ（Delta｜Signicial Alt）', bid:'5638383', sunny:8.19, od:9.0, targetAcc:96.0, bestAcc:0, core:['TECH','STA'], lenSec:464, lenStr:'7:44', isLN:false, tag:'技 / 耐力 / 切 (OD 9.0)', msd:'總 31.3 ｜ 技巧 30.6 · 耐力 30.0 · 切 29.9 · 雙押切 29.3 · 大疊 27.0 · 三押切 25.1', weights:{ TECH:0.24, STA:0.22, SPD:0.20, ACC:0.11, JACK:0.09, FOC:0.08, CON:0.06 } },
+      { id:'reg_epsilon', tier:15, name:'常規 15段・ε（Epsilon｜解鎖第 3 格）', bid:'5638382', sunny:8.87, od:9.0, targetAcc:96.0, bestAcc:0, core:['TECH','STA'], lenSec:648, lenStr:'10:48', isLN:false, tag:'技 / 耐力 / 切 (OD 9.0)', msd:'總 35.6 ｜ 技巧 34.4 · 耐力 34.4 · 切 34.2 · 三押切 33.1 · 雙押切 27.5 · 大疊 27.2', weights:{ TECH:0.23, STA:0.23, SPD:0.22, ACC:0.10, FOC:0.10, CON:0.06, JACK:0.06 } },
+      { id:'reg_zeta',  tier:16, name:'常規 16段・ζ（Zeta｜Signicial Extra）', bid:'5370092', sunny:9.41, od:9.0, targetAcc:96.0, bestAcc:0, core:['SPD','TECH'], lenSec:504, lenStr:'8:24', isLN:false, tag:'切 / 技 / 三押切 (OD 9.0)', msd:'總 36.4 ｜ 切 35.5 · 技巧 35.1 · 三押切 34.5 · 耐力 34.2 · 大疊 29.9', weights:{ SPD:0.25, TECH:0.22, STA:0.20, ACC:0.10, JACK:0.09, FOC:0.08, CON:0.06 } },
+      { id:'reg_eta',   tier:17, name:'常規 17段・η（Eta｜Signicial Extra）',  bid:'5597992', sunny:10.01, od:9.0, targetAcc:96.0, bestAcc:0, core:['STA','SPD'], lenSec:621, lenStr:'10:21', isLN:false, tag:'耐力 / 切 / 技 (OD 9.0)', msd:'總 40.3 ｜ 耐力 39.2 · 切 39.0 · 技巧 38.9 · 三押切 32.9 · 大疊 32.3', weights:{ STA:0.24, SPD:0.23, TECH:0.21, ACC:0.10, FOC:0.09, JACK:0.07, CON:0.06 } },
+      { id:'reg_theta', tier:18, name:'常規 18段・θ（Theta｜常規頂層）', bid:'5680925', sunny:10.47, od:9.0, targetAcc:96.0, bestAcc:0, core:['STA','JACK'], lenSec:914, lenStr:'15:14', isLN:false, tag:'耐力 / 大疊 (OD 9.0)', msd:'總 41.2 ｜ 耐力 40.4 · 大疊 40.2 · 技巧 38.4 · 切 38.1 · 三押切 32.3', weights:{ STA:0.24, JACK:0.20, TECH:0.18, SPD:0.14, FOC:0.10, ACC:0.08, CON:0.06 } },
+      // === LN 長條段位 1–15 段 (LN Dan v2) + 16 段 (夜風 Yokaze) ===
+      { id:'ln_1',  tier:1,  name:'LN 1段（1st Dan｜LN v2）',  bid:'1862813', sunny:2.85, od:8.0, targetAcc:97.0, bestAcc:0, core:['CRD','REL'], lenSec:433, lenStr:'7:13', isLN:true, tag:'入門 LN (OD 8.0)', weights:{ CRD:0.24, REL:0.24, STA:0.14, SPD:0.10, TECH:0.10, FOC:0.06, CON:0.06, ACC:0.06 } },
+      { id:'ln_2',  tier:2,  name:'LN 2段（2nd Dan｜LN v2）',  bid:'1862814', sunny:3.15, od:8.0, targetAcc:97.0, bestAcc:0, core:['CRD','REL'], lenSec:499, lenStr:'8:19', isLN:true, tag:'基礎 LN (OD 8.0)', weights:{ CRD:0.24, REL:0.24, STA:0.14, SPD:0.10, TECH:0.10, FOC:0.06, CON:0.06, ACC:0.06 } },
+      { id:'ln_3',  tier:3,  name:'LN 3段（3rd Dan｜LN v2）',  bid:'1862815', sunny:3.65, od:8.0, targetAcc:97.0, bestAcc:0, core:['CRD','REL'], lenSec:491, lenStr:'8:11', isLN:true, tag:'基礎 LN (OD 8.0)', weights:{ CRD:0.24, REL:0.24, STA:0.14, SPD:0.10, TECH:0.10, FOC:0.06, CON:0.06, ACC:0.06 } },
+      { id:'ln_4',  tier:4,  name:'LN 4段（4th Dan｜LN v2）',  bid:'1862816', sunny:4.00, od:8.0, targetAcc:97.0, bestAcc:0, core:['CRD','REL'], lenSec:504, lenStr:'8:24', isLN:true, tag:'進階 LN (OD 8.0)', weights:{ CRD:0.24, REL:0.24, STA:0.14, SPD:0.10, TECH:0.10, FOC:0.06, CON:0.06, ACC:0.06 } },
+      { id:'ln_5',  tier:5,  name:'LN 5段（5th Dan｜LN v2）',  bid:'1862832', sunny:4.35, od:8.0, targetAcc:97.0, bestAcc:0, core:['CRD','REL'], lenSec:593, lenStr:'9:53', isLN:true, tag:'進階 LN (OD 8.0)', weights:{ CRD:0.23, REL:0.23, STA:0.15, SPD:0.10, TECH:0.10, FOC:0.08, CON:0.06, ACC:0.05 } },
+      { id:'ln_6',  tier:6,  name:'LN 6段（6th Dan｜LN v2）',  bid:'1862833', sunny:4.70, od:8.0, targetAcc:97.0, bestAcc:0, core:['CRD','REL'], lenSec:570, lenStr:'9:30', isLN:true, tag:'中階 LN (OD 8.0)', weights:{ CRD:0.23, REL:0.23, STA:0.15, SPD:0.10, TECH:0.10, FOC:0.08, CON:0.06, ACC:0.05 } },
+      { id:'ln_7',  tier:7,  name:'LN 7段（7th Dan｜LN v2）',  bid:'1862834', sunny:5.15, od:8.0, targetAcc:97.0, bestAcc:0, core:['CRD','REL'], lenSec:472, lenStr:'7:52', isLN:true, tag:'中階 LN (OD 8.0)', weights:{ CRD:0.23, REL:0.23, STA:0.15, SPD:0.10, TECH:0.10, FOC:0.08, CON:0.06, ACC:0.05 } },
+      { id:'ln_8',  tier:8,  name:'LN 8段（8th Dan｜LN v2）',  bid:'1862842', sunny:5.50, od:8.0, targetAcc:97.0, bestAcc:0, core:['CRD','REL'], lenSec:622, lenStr:'10:22', isLN:true, tag:'中高 LN (OD 8.0)', weights:{ CRD:0.23, REL:0.23, STA:0.15, SPD:0.10, TECH:0.10, FOC:0.08, CON:0.06, ACC:0.05 } },
+      { id:'ln_9',  tier:9,  name:'LN 9段（9th Dan｜LN v2）',  bid:'1862843', sunny:5.95, od:8.0, targetAcc:97.0, bestAcc:0, core:['CRD','REL'], lenSec:647, lenStr:'10:47', isLN:true, tag:'高階 LN (OD 8.0)', weights:{ CRD:0.23, REL:0.23, STA:0.15, SPD:0.10, TECH:0.10, FOC:0.08, CON:0.06, ACC:0.05 } },
+      { id:'ln_10', tier:10, name:'LN 10段（10th Dan｜解鎖第 2 格）', bid:'1862841', sunny:6.45, od:8.0, targetAcc:97.0, bestAcc:0, core:['CRD','REL'], lenSec:564, lenStr:'9:24', isLN:true, tag:'十段麵條師 (OD 8.0)', weights:{ CRD:0.23, REL:0.23, STA:0.15, SPD:0.10, TECH:0.10, FOC:0.08, CON:0.06, ACC:0.05 } },
+      { id:'ln_yoake',   tier:11, name:'LN 11段・破曉（Yoake｜LN v2）',   bid:'1862874', sunny:6.85, od:8.0, targetAcc:97.0, bestAcc:0, core:['CRD','REL'], lenSec:572, lenStr:'9:32', isLN:true, tag:'LN 進階 (OD 8.0)', weights:{ CRD:0.23, REL:0.23, STA:0.15, SPD:0.10, TECH:0.10, FOC:0.08, CON:0.06, ACC:0.05 } },
+      { id:'ln_yuugure', tier:12, name:'LN 12段・夕暮れ（Yuugure｜LN v2）', bid:'1862875', sunny:7.18, od:8.0, targetAcc:97.0, bestAcc:0, core:['CRD','REL'], lenSec:571, lenStr:'9:31', isLN:true, tag:'LN 全能 (OD 8.0)', weights:{ CRD:0.23, REL:0.23, STA:0.15, SPD:0.10, TECH:0.10, FOC:0.08, CON:0.06, ACC:0.05 } },
+      { id:'ln_night', tier:13, name:'LN 13段・夜（Yoru｜LN v2）', bid:'1862876', sunny:7.53, od:8.0, targetAcc:97.0, bestAcc:0, core:['CRD','REL'], lenSec:608, lenStr:'10:08', isLN:true, tag:'LN 速度/全能', msd:'總 33.0 ｜ LN 33.0 · 耐力 25.6 · 三押切 25.5 · 雙押切 25.5 · 技巧 25.4 · 切 24.1', weights:{ CRD:0.23, REL:0.23, STA:0.15, SPD:0.10, TECH:0.10, FOC:0.08, CON:0.06, ACC:0.05 }, stages:['S1 Kyouki Ranmai (7.41★, LN 32.8 / 雙押切 24.9)','S2 Intersect Thunderbolt (7.19★, LN 技巧)','S3 Literal Crystal 1.15x (7.58★ 🔥魔王, LN 33.5 / 三押切 27.8 / 耐力 27.0)','S4 NEURO-CLOUD-9 (7.47★, 切 26.7 / 344bpm Release / 技巧 25.6)'] },
+      { id:'ln_yami',  tier:14, name:'LN 14段・闇（Yami｜LN v2）', bid:'2332319', sunny:7.97, od:8.5, targetAcc:97.0, bestAcc:0, core:['CRD','REL'], lenSec:560, lenStr:'9:20', isLN:true, tag:'LN 全能/速度 (OD 8.5)', msd:'總 34.3 ｜ LN 34.3 · 耐力 27.6 · 技巧 27.5 · 雙押切 26.3 · 三押切 26.2 · 切 25.8', weights:{ CRD:0.23, REL:0.23, STA:0.15, TECH:0.12, SPD:0.09, FOC:0.07, ACC:0.06, CON:0.05 } },
+      { id:'ln_yume',  tier:15, name:'LN 15段・夢（Yume｜解鎖第 3 格）', bid:'2332320', sunny:8.37, od:8.5, targetAcc:97.0, bestAcc:0, core:['CRD','REL'], lenSec:727, lenStr:'12:07', isLN:true, tag:'LN 技巧/牆 (OD 8.5)', msd:'總 36.8 ｜ LN 36.8 · 耐力 29.2 · 技巧 29.0 · 切 27.5 · 雙押切 27.5 · 三押切 26.4', weights:{ CRD:0.23, REL:0.23, STA:0.16, TECH:0.11, FOC:0.09, SPD:0.07, ACC:0.06, CON:0.05 } },
+      { id:'ln_yokaze', tier:16, name:'LN 16段・夜風（Yokaze｜LN 頂層）', bid:'5772164', sunny:8.95, od:8.5, targetAcc:97.0, bestAcc:0, core:['CRD','REL'], lenSec:696, lenStr:'11:36', isLN:true, tag:'LN 終極輪迴 (OD 8.5)', weights:{ CRD:0.24, REL:0.24, STA:0.16, TECH:0.11, FOC:0.09, SPD:0.07, ACC:0.05, CON:0.04 } }
     ],
     maps: buildDefaultMaps(pbMaps),
     history: []
@@ -1313,7 +1293,7 @@ function dedupeState(st) {
 }
 
 function extractDanSymbol(name) {
-  const m = String(name || '').match(/(夜|闇|夢|γ|δ|ε|ζ|η|θ|alpha|beta|gamma|delta|epsilon|zeta|eta|theta|yoru|yami|yume)/i);
+  const m = String(name || '').match(/(夜風|破曉|暁|夕暮れ|夜|闇|夢|α|β|γ|δ|ε|ζ|η|θ|yokaze|yoake|yuugure|yoru|yami|yume|alpha|beta|gamma|delta|epsilon|zeta|eta|theta|10段|9段|8段|7段|6段|5段|4段|3段|2段|1段|10th|9th|8th|7th|6th|5th|4th|3rd|2nd|1st)/i);
   return m ? m[1].toLowerCase() : '';
 }
 
@@ -1928,9 +1908,18 @@ function getBestPeriphSaverForDan(d, basePlan) {
   return best;
 }
 
+function getActiveTargetDans(dansList) {
+  const pickTrack = (isLN) => {
+    const list = dansList.filter(d => !!d.isLN === isLN && !d.passed).sort((a, b) => (a.tier || 99) - (b.tier || 99));
+    if (!list.length) return null;
+    const challenge = list.find(d => predictDan(d, false).acc < d.targetAcc + 0.8);
+    return challenge || list[0];
+  };
+  return [pickTrack(false), pickTrack(true)].filter(Boolean);
+}
+
 function getDanUpgradeRanking(dansList) {
-  const activeDans = dansList.filter(d => !d.passed && !d.future);
-  const targets = activeDans.length ? activeDans : dansList.filter(d => !d.passed).slice(0, 2);
+  const targets = getActiveTargetDans(dansList);
   if (!targets.length) return [];
   const baseAccs = targets.map(d => predictDan(d).acc);
   return STATS.map(s => {
@@ -1950,8 +1939,7 @@ function getDanUpgradeRanking(dansList) {
 
 // Sequential top-N greedy TP upgrades (allows repeating the same stat if it remains #1!)
 function getSequentialTPPlan(dansList, steps = 3) {
-  const activeDans = dansList.filter(d => !d.passed && !d.future);
-  const targets = activeDans.length ? activeDans : dansList.filter(d => !d.passed).slice(0, 2);
+  const targets = getActiveTargetDans(dansList);
   if (!targets.length) return [];
   const ppMetaMap = { TECH:1.25, REL:1.22, STA:1.22, FOC:1.18, CRD:1.15, ACC:1.12, SPD:1.05, CON:1.00, JACK:0.85 };
   const sim = { ...state.stats };
@@ -2062,8 +2050,7 @@ function renderStatsEditor() {
   // Dynamic Sequential Top-3 TP Upgrade Recommendation (allows consecutive same-stat picks!)
   const tpRank = getDanUpgradeRanking(state.dans);
   const seqTop3 = getSequentialTPPlan(state.dans, 3);
-  const curActiveDans = state.dans.filter(d => !d.passed && !d.future);
-  const activeDans = curActiveDans.length ? curActiveDans : state.dans.filter(d => !d.passed).slice(0, 2);
+  const activeDans = getActiveTargetDans(state.dans);
   if (seqTop3.length) {
     const lowPrio = tpRank.length ? tpRank[tpRank.length - 1] : null;
     const quickDanPlans = activeDans.map(d => {
@@ -2351,9 +2338,20 @@ function renderMapsTable() {
 }
 
 function renderDanAndHistory() {
-  // Dan cards (powered by ManiaTracker MSD weights + live per-Dan upgrade advisor!)
-  document.getElementById('chk-future-dans').checked = state.showFutureDans !== false;
-  const visibleDans = state.dans.filter(d => state.showFutureDans !== false || !d.future);
+  // Dan cards (complete Regular 1–18 + LN 1–16 ladder with 1-click passed toggle!)
+  const track = document.getElementById('dan-track')?.value || 'ALL';
+  const hidePassed = document.getElementById('dan-hide-passed')?.checked !== false;
+  const sortedDans = [...state.dans].sort((a, b) => (a.isLN === b.isLN ? (a.tier || 99) - (b.tier || 99) : (a.isLN ? 1 : -1)));
+  const visibleDans = sortedDans.filter(d => {
+    if (track === 'REG' && d.isLN) return false;
+    if (track === 'LN' && !d.isLN) return false;
+    if (hidePassed && d.passed) return false;
+    return true;
+  });
+  const nearIds = new Set([
+    ...sortedDans.filter(d => !d.isLN && !d.passed && predictDan(d, false).acc < d.targetAcc).slice(0, 2).map(d => d.id),
+    ...sortedDans.filter(d => d.isLN && !d.passed && predictDan(d, false).acc < d.targetAcc).slice(0, 2).map(d => d.id)
+  ]);
   const danBox = document.getElementById('dan-box');
   danBox.innerHTML = visibleDans.map(d => {
     const pred = predictDan(d, false);
@@ -2408,7 +2406,7 @@ function renderDanAndHistory() {
         : hiPlan.reachable
           ? `<span style="color:#d8b4fe;"><b>⚡ 賭高波動最省方案</b>（共約 <code>${hiPlan.totalTP} TP</code> ≈ ${hiPlan.days.toFixed(1)} 天）：${fmtSteps(hiPlan.steps)}</span>`
           : '';
-      const periphSaver = getBestPeriphSaverForDan(d, steadyPlan);
+      const periphSaver = nearIds.has(d.id) ? getBestPeriphSaverForDan(d, steadyPlan) : null;
       const periphLine = periphSaver
         ? `<span style="color:#fde68a;">🛒 搭配外設省 TP：先升 <b>${periphSaver.periph}（${periphSaver.key} ${periphSaver.st}★→${periphSaver.st+1}★，${periphSaver.costGP} GP）</b> → 穩過降至 <b>${periphSaver.newTP} TP</b>（省 <b>${periphSaver.savedTP} TP</b>！）</span>`
         : '';
@@ -2426,7 +2424,10 @@ function renderDanAndHistory() {
     return `
       <div class="talent-slot" style="padding:12px;${d.future ? 'opacity:0.9;border-style:dashed;' : ''}">
         <div class="flex-row" style="justify-content:space-between;">
-          <span>${titleHtml} ${d.tag ? `<span class="badge b-mod" style="margin-left:4px;">${d.tag}</span>` : ''}</span>
+          <span class="flex-row" style="gap:6px;">
+            <input type="checkbox" data-danpass="${d.id}" ${d.passed ? 'checked' : ''} title="勾選已通關（會自動將同系列更低段位一併標為已通關）" />
+            ${titleHtml} ${d.tag ? `<span class="badge b-mod" style="margin-left:2px;">${d.tag}</span>` : ''}
+          </span>
           <span class="badge ${badgeCls}">${badgeTxt}</span>
         </div>
         <div style="font-size:12px;color:var(--muted);margin:4px 0 4px;">
@@ -3070,7 +3071,24 @@ document.getElementById('btn-clear-import').addEventListener('click', () => {
   document.getElementById('import-log').innerHTML = '';
 });
 document.getElementById('chk-autocalib').addEventListener('change', e => { state.autoCalib = e.target.checked; renderAll(); });
-document.getElementById('chk-future-dans').addEventListener('change', e => { state.showFutureDans = e.target.checked; renderAll(); });
+['dan-track', 'dan-hide-passed'].forEach(id => {
+  document.getElementById(id).addEventListener('change', renderDanAndHistory);
+});
+document.getElementById('dan-box').addEventListener('change', e => {
+  const did = e.target.dataset.danpass;
+  if (!did) return;
+  const target = state.dans.find(d => d.id === did);
+  if (!target) return;
+  const checked = e.target.checked;
+  target.passed = checked;
+  if (checked && target.tier) {
+    state.dans.forEach(d => {
+      if (!!d.isLN === !!target.isLN && d.tier && d.tier < target.tier) d.passed = true;
+    });
+  }
+  renderAll();
+  showToast(checked ? `已標記 ${target.name}（含以下段位）為已通關！` : `已取消 ${target.name} 的通關標記`);
+});
 
 // History delete
 document.getElementById('hist-tbody').addEventListener('click', e => {
