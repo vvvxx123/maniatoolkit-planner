@@ -1,3 +1,4 @@
-一鍵推送更新.bat
+*.bat
+push_update.ps1
 .DS_Store
 Thumbs.db
