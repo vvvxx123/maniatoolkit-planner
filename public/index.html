@@ -2911,11 +2911,67 @@ function mapSkillName(str) {
   return null;
 }
 
+function parseDanTitleTier(token, isLN) {
+  const s = String(token || '').trim().toLowerCase();
+  if (!s || /^(無|未定|未|none|-|—|0|0段)$/.test(s)) return 0;
+  if (isLN) {
+    if (/夜風|yokaze|16段|^16$/.test(s)) return 16;
+    if (/夢|yume|15段|^15$/.test(s)) return 15;
+    if (/闇|yami|14段|^14$/.test(s)) return 14;
+    if (/夜|yoru|13段|^13$/.test(s)) return 13;
+    if (/夕暮れ|夕暮|yuugure|12段|^12$/.test(s)) return 12;
+    if (/破曉|破暁|暁|yoake|11段|^11$/.test(s)) return 11;
+  } else {
+    if (/θ|theta|18段|^18$/.test(s)) return 18;
+    if (/η|eta|17段|^17$/.test(s)) return 17;
+    if (/ζ|zeta|16段|^16$/.test(s)) return 16;
+    if (/ε|epsilon|15段|^15$/.test(s)) return 15;
+    if (/δ|delta|14段|^14$/.test(s)) return 14;
+    if (/γ|gamma|13段|^13$/.test(s)) return 13;
+    if (/β|beta|12段|^12$/.test(s)) return 12;
+    if (/α|alpha|11段|^11$/.test(s)) return 11;
+  }
+  const nm = s.match(/(?:^|[^\d])(10|[1-9])\s*(?:段|st|nd|rd|th)?$/);
+  return nm ? parseInt(nm[1], 10) : 0;
+}
+
 function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
   const logs = [];
   let updated = 0;
   let skippedDup = 0;
   const prevTotalPP = Number(state.totalPP) || 0;
+
+  // 0. Auto-record currently passed Regular & LN Dan tiers from player title badge beside nickname (e.g. [β/夕暮れ], [δ/夜], [β/闇])
+  const titleMatches = [
+    ...raw.matchAll(/[^\n\[｜|]{1,32}\s*\[([^\]\/\n]{1,12})\/([^\]\/\n]{1,12})\]\s*(?:[｜|]\s*Mods:|的修練|的成就)/g),
+    ...raw.matchAll(/目前稱號[：:]\s*\[([^\]\/\n]{1,12})\/([^\]\/\n]{1,12})\]/g)
+  ];
+  let maxRegTier = 0, maxLnTier = 0, bestRegLbl = '', bestLnLbl = '';
+  for (const tm of titleMatches) {
+    const rLbl = tm[1].trim(), lLbl = tm[2].trim();
+    const rt = parseDanTitleTier(rLbl, false);
+    const lt = parseDanTitleTier(lLbl, true);
+    if (rt > maxRegTier) { maxRegTier = rt; bestRegLbl = rLbl; }
+    if (lt > maxLnTier) { maxLnTier = lt; bestLnLbl = lLbl; }
+  }
+  if (maxRegTier > 0 || maxLnTier > 0) {
+    let newlyPassed = 0;
+    for (const d of state.dans) {
+      if (!d.tier) continue;
+      if (!d.isLN && maxRegTier > 0 && d.tier <= maxRegTier && !d.passed) { d.passed = true; newlyPassed++; }
+      if (d.isLN && maxLnTier > 0 && d.tier <= maxLnTier && !d.passed) { d.passed = true; newlyPassed++; }
+    }
+    const curR = state.danTitleRegTier || 0, curL = state.danTitleLnTier || 0;
+    if (maxRegTier >= curR && bestRegLbl) { state.danTitleRegTier = maxRegTier; state.danTitleReg = bestRegLbl; }
+    if (maxLnTier >= curL && bestLnLbl) { state.danTitleLnTier = maxLnTier; state.danTitleLn = bestLnLbl; }
+    if (state.danTitleReg || state.danTitleLn) {
+      state.danTitle = `[${state.danTitleReg || '—'}/${state.danTitleLn || '—'}]`;
+    }
+    if (newlyPassed > 0) {
+      logs.push(`🏅 依暱稱稱號 <b>[${bestRegLbl || '—'}/${bestLnLbl || '—'}]</b> 自動標記 <b>${newlyPassed} 個已通關段位</b>！`);
+      updated++;
+    }
+  }
 
   // 1. Check if Training Panel stats are present
   const statRegexes = [
@@ -4698,7 +4754,7 @@ async function loadCloudPlayer(targetId, { silent = false } = {}) {
     const idInput = document.getElementById('cloud-id');
     if (idInput) idInput.value = id;
     saveCloudCfg({ ...getCloudInputs(), id });
-    setCloudBadge(`🟢 雲端連線：${id}`, 'ok');
+    setCloudBadge(`🟢 雲端連線：${id}${state.danTitle ? ' ' + state.danTitle : ''}`, 'ok');
 
     if (Array.isArray(j.pendingIngests) && j.pendingIngests.length > 0) {
       await applyPendingIngests(j.pendingIngests, id);
@@ -4736,7 +4792,7 @@ async function saveCloudPlayer({ targetId = '', ackSeqs = [], silent = false } =
     _cloudLastUpdatedAt = Number(j.updatedAt || Date.now());
     saveCloudCfg({ ...inp, id });
     saveState();
-    setCloudBadge(`🟢 雲端連線：${id}`, 'ok');
+    setCloudBadge(`🟢 雲端連線：${id}${state.danTitle ? ' ' + state.danTitle : ''}`, 'ok');
     refreshCloudRoster();
     if (!silent) {
       showToast(j.created ? `🎉 已建立「${id}」雲端檔案！` : `☁️ 已儲存「${id}」至雲端！`);

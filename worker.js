@@ -137,6 +137,11 @@ async function ensureSchema(db) {
       notes INTEGER,
       samples INTEGER DEFAULT 1,
       updated_at INTEGER NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS player_aliases (
+      alias TEXT PRIMARY KEY,
+      target_id TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
     )`)
   ]);
   // Safe upgrade for existing ingest_queue tables created before msg_time existed
@@ -202,13 +207,57 @@ async function handleListPlayers(env) {
   }
 }
 
+async function resolveAlias(db, rawId, aliasMap = null) {
+  let cur = normalizePlayerId(rawId);
+  if (!cur) return null;
+  for (let hop = 0; hop < 4; hop++) {
+    let next = null;
+    if (aliasMap) {
+      next = aliasMap.get(cur) || aliasMap.get(cur.toLowerCase()) || null;
+    } else {
+      const row = await db.prepare('SELECT target_id FROM player_aliases WHERE alias = ? OR lower(alias) = lower(?) LIMIT 1').bind(cur, cur).first();
+      next = row?.target_id || null;
+    }
+    if (!next || next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
+
+async function mergePlayerAlias(db, rawAlias, rawTarget, now) {
+  const fromId = normalizePlayerId(rawAlias);
+  const toId = normalizePlayerId(rawTarget);
+  if (!fromId || !toId || fromId === toId || fromId.toLowerCase() === toId.toLowerCase()) return false;
+  // Record alias mapping and repoint any chained aliases
+  await db.batch([
+    db.prepare('INSERT INTO player_aliases (alias, target_id, updated_at) VALUES (?, ?, ?) ON CONFLICT(alias) DO UPDATE SET target_id = excluded.target_id, updated_at = excluded.updated_at')
+      .bind(fromId, toId, now),
+    db.prepare('UPDATE player_aliases SET target_id = ?, updated_at = ? WHERE target_id = ?')
+      .bind(toId, now, fromId)
+  ]);
+  // If a stray player row exists under fromId, move all queued messages -> toId and remove the duplicate player row
+  const stray = await db.prepare('SELECT id, total_pp, ranked_count, ach_done, updated_at FROM players WHERE id = ?').bind(fromId).first();
+  if (stray) {
+    await db.batch([
+      db.prepare('INSERT OR IGNORE INTO players (id, display_name, pin_hash, pin_salt, state_json, total_pp, ranked_count, ach_done, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(toId, toId, 'OPEN', 'OPEN', '{}', Number(stray.total_pp || 0), Number(stray.ranked_count || 0), Number(stray.ach_done || 0), Number(stray.updated_at || now)),
+      db.prepare('UPDATE OR IGNORE ingest_queue SET player_id = ? WHERE player_id = ?').bind(toId, fromId),
+      db.prepare('DELETE FROM ingest_queue WHERE player_id = ?').bind(fromId),
+      db.prepare('DELETE FROM players WHERE id = ?').bind(fromId)
+    ]);
+    return true;
+  }
+  return false;
+}
+
 async function handleGetPlayer(request, env, rawId) {
   const errResp = requireDB(env);
   if (errResp) return errResp;
-  const id = normalizePlayerId(rawId);
-  if (!id) return jsonResp({ ok: false, error: '無效的玩家 ID（限 1–32 字，不可含斜線或特殊控制字元）' }, 400);
+  const reqId = normalizePlayerId(rawId);
+  if (!reqId) return jsonResp({ ok: false, error: '無效的玩家 ID（限 1–32 字，不可含斜線或特殊控制字元）' }, 400);
   try {
     await ensureSchema(env.DB);
+    const id = await resolveAlias(env.DB, reqId);
     const row = await env.DB.prepare(
       'SELECT id, display_name, state_json, total_pp, ranked_count, ach_done, updated_at FROM players WHERE id = ?'
     ).bind(id).first();
@@ -468,20 +517,42 @@ async function handleIngestChannel(request, env) {
   const rawItems = Array.isArray(body?.items)
     ? body.items
     : (body?.text ? [{ playerId: body.playerId, msgId: body.msgId, msgTime: body.msgTime, text: body.text }] : []);
-  if (!rawItems.length) {
-    return jsonResp({ ok: false, error: '缺少 items 或 text' }, 400);
+  const rawAliases = (body?.aliases && typeof body.aliases === 'object') ? body.aliases : null;
+  if (!rawItems.length && !rawAliases) {
+    return jsonResp({ ok: false, error: '缺少 items、text 或 aliases' }, 400);
   }
 
   const items = rawItems.slice(0, 50);
   const now = Date.now();
-  let queued = 0, duplicates = 0, skipped = 0;
+  let queued = 0, duplicates = 0, skipped = 0, mergedCount = 0;
   const playersTouched = new Set();
 
   try {
     await ensureSchema(env.DB);
+    // 1. Register & auto-merge any submitted nickname aliases FIRST (eradicates nickname/ID split!)
+    if (rawAliases) {
+      const entries = Object.entries(rawAliases).slice(0, 50);
+      for (const [al, tgt] of entries) {
+        const merged = await mergePlayerAlias(env.DB, al, tgt, now);
+        if (merged) {
+          mergedCount++;
+          const cleanTgt = normalizePlayerId(tgt);
+          if (cleanTgt) playersTouched.add(cleanTgt);
+        }
+      }
+    }
+
+    // Load alias table into memory for fast resolution across the whole batch
+    const alRows = await env.DB.prepare('SELECT alias, target_id FROM player_aliases').all();
+    const aliasMap = new Map();
+    for (const r of (alRows.results || [])) {
+      aliasMap.set(r.alias, r.target_id);
+      aliasMap.set(String(r.alias).toLowerCase(), r.target_id);
+    }
+
     // Pre-parse & hash all valid items in memory first (zero DB round-trips yet)
     const prepared = [];
-    const uniquePlayers = new Map(); // pid -> earliest msgTime
+    const uniquePlayers = new Map(); // pid -> newest msgTime
     for (const it of items) {
       const text = String(it?.text || '').trim();
       if (text.length < 15 || text.length > 24000 || !MTK_SIG_RE.test(text)) {
@@ -489,7 +560,7 @@ async function handleIngestChannel(request, env) {
         continue;
       }
       const detectedName = String(it?.playerId || '').trim() || extractPlayerFromText(text);
-      const pid = normalizePlayerId(detectedName);
+      const pid = await resolveAlias(env.DB, detectedName, aliasMap);
       if (!pid) {
         skipped++;
         continue;
@@ -580,6 +651,7 @@ async function handleIngestChannel(request, env) {
       queued,
       duplicates,
       skipped,
+      mergedCount,
       playersTouched: [...playersTouched]
     });
   } catch (err) {
