@@ -499,13 +499,16 @@ async function handleIngestChannel(request, env) {
     return jsonResp({ ok: false, error: '缺少 items 或 text' }, 400);
   }
 
-  const items = rawItems.slice(0, 30);
+  const items = rawItems.slice(0, 50);
   const now = Date.now();
   let queued = 0, duplicates = 0, skipped = 0;
   const playersTouched = new Set();
 
   try {
     await ensureSchema(env.DB);
+    // Pre-parse & hash all valid items in memory first (zero DB round-trips yet)
+    const prepared = [];
+    const uniquePlayers = new Map(); // pid -> earliest msgTime
     for (const it of items) {
       const text = String(it?.text || '').trim();
       if (text.length < 15 || text.length > 24000 || !MTK_SIG_RE.test(text)) {
@@ -522,23 +525,55 @@ async function handleIngestChannel(request, env) {
       const isPanelMsg = MTK_PANEL_RE.test(text);
       const dedupeKey = (!isPanelMsg && it?.msgId) ? `id:${String(it.msgId).slice(0, 64)}` : `txt:${text}`;
       const msgHash = await sha256Hex(dedupeKey);
+      prepared.push({ pid, msgHash, text, msgTime });
+      if (!uniquePlayers.has(pid) || msgTime > uniquePlayers.get(pid)) uniquePlayers.set(pid, msgTime);
+    }
 
-      // Ensure player row exists (auto-creates public profile; first owner save can claim with PIN)
-      await env.DB.prepare(
-        'INSERT OR IGNORE INTO players (id, display_name, pin_hash, pin_salt, state_json, total_pp, ranked_count, ach_done, updated_at) VALUES (?, ?, ?, ?, ?, 0, 0, 0, ?)'
-      ).bind(pid, pid, 'UNCLAIMED', AUTO_UNCLAIMED_SALT, '{}', msgTime).run();
+    if (prepared.length) {
+      // 1 single D1 batch: ensure all player rows exist + insert all queue items!
+      const playerStmts = [...uniquePlayers.entries()].map(([pid, mt]) =>
+        env.DB.prepare(
+          'INSERT OR IGNORE INTO players (id, display_name, pin_hash, pin_salt, state_json, total_pp, ranked_count, ach_done, updated_at) VALUES (?, ?, ?, ?, ?, 0, 0, 0, ?)'
+        ).bind(pid, pid, 'UNCLAIMED', AUTO_UNCLAIMED_SALT, '{}', mt)
+      );
+      const queueStmts = prepared.map(p =>
+        env.DB.prepare(
+          'INSERT OR IGNORE INTO ingest_queue (player_id, msg_hash, raw_text, msg_time, created_at) VALUES (?, ?, ?, ?, ?)'
+        ).bind(p.pid, p.msgHash, p.text, p.msgTime, now)
+      );
+      const results = await env.DB.batch([...playerStmts, ...queueStmts]);
+      const qResults = results.slice(playerStmts.length);
 
-      const ins = await env.DB.prepare(
-        'INSERT OR IGNORE INTO ingest_queue (player_id, msg_hash, raw_text, msg_time, created_at) VALUES (?, ?, ?, ?, ?)'
-      ).bind(pid, msgHash, text, msgTime, now).run();
+      // Collect newest summary stats per touched player
+      const summaryByPlayer = new Map();
+      for (let i = 0; i < prepared.length; i++) {
+        const chg = qResults[i]?.meta?.changes || 0;
+        if (chg > 0) {
+          queued++;
+          const p = prepared[i];
+          playersTouched.add(p.pid);
+          const sniff = sniffSummaryStats(p.text);
+          if (sniff.totalPP != null || sniff.rankedCount != null || sniff.achDone != null) {
+            const prev = summaryByPlayer.get(p.pid);
+            if (!prev || p.msgTime >= prev.msgTime) {
+              summaryByPlayer.set(p.pid, {
+                msgTime: p.msgTime,
+                totalPP: sniff.totalPP ?? prev?.totalPP ?? null,
+                rankedCount: sniff.rankedCount ?? prev?.rankedCount ?? null,
+                achDone: sniff.achDone ?? prev?.achDone ?? null
+              });
+            }
+          }
+        } else {
+          duplicates++;
+        }
+      }
 
-      if ((ins?.meta?.changes || 0) > 0) {
-        queued++;
-        playersTouched.add(pid);
-        // Lightly refresh roster summary numbers if this message is newer than stored updated_at
-        const sniff = sniffSummaryStats(text);
-        if (sniff.totalPP != null || sniff.rankedCount != null || sniff.achDone != null) {
-          await env.DB.prepare(`
+      // 1 single D1 batch: update roster summaries + prune queues
+      const postStmts = [];
+      for (const [pid, s] of summaryByPlayer.entries()) {
+        postStmts.push(
+          env.DB.prepare(`
             UPDATE players SET
               total_pp = CASE WHEN ? IS NOT NULL AND (? >= updated_at OR total_pp = 0) THEN ? ELSE total_pp END,
               ranked_count = CASE WHEN ? IS NOT NULL AND (? >= updated_at OR ranked_count = 0) THEN ? ELSE ranked_count END,
@@ -546,25 +581,24 @@ async function handleIngestChannel(request, env) {
               updated_at = CASE WHEN ? > updated_at THEN ? ELSE updated_at END
             WHERE id = ?
           `).bind(
-            sniff.totalPP, msgTime, sniff.totalPP,
-            sniff.rankedCount, msgTime, sniff.rankedCount,
-            sniff.achDone, msgTime, sniff.achDone,
-            msgTime, msgTime, pid
-          ).run();
-        }
-      } else {
-        duplicates++;
+            s.totalPP, s.msgTime, s.totalPP,
+            s.rankedCount, s.msgTime, s.rankedCount,
+            s.achDone, s.msgTime, s.achDone,
+            s.msgTime, s.msgTime, pid
+          )
+        );
       }
-    }
-
-    // Prune any touched player's queue to newest 800 messages
-    for (const pid of playersTouched) {
-      await env.DB.prepare(`
-        DELETE FROM ingest_queue
-        WHERE player_id = ? AND seq NOT IN (
-          SELECT seq FROM ingest_queue WHERE player_id = ? ORDER BY msg_time DESC, seq DESC LIMIT 800
-        )
-      `).bind(pid, pid).run();
+      for (const pid of playersTouched) {
+        postStmts.push(
+          env.DB.prepare(`
+            DELETE FROM ingest_queue
+            WHERE player_id = ? AND seq NOT IN (
+              SELECT seq FROM ingest_queue WHERE player_id = ? ORDER BY msg_time DESC, seq DESC LIMIT 800
+            )
+          `).bind(pid, pid)
+        );
+      }
+      if (postStmts.length) await env.DB.batch(postStmts);
     }
 
     return jsonResp({
