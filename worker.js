@@ -4,17 +4,21 @@
 //   GET  /api/titles-sync          -> Cached proxy to https://catboy.best/api/v2/search (4K/7K Ranked+Loved)
 //   GET  /api/cloud/status         -> Check whether D1 binding `DB` is configured
 //   GET  /api/players              -> Public roster of cloud player IDs (no PINs/secrets)
-//   GET  /api/player/:id           -> Public read of player state + pending auto-ingest queue
-//   POST /api/player/:id           -> Create or update player state (requires PIN; first save registers PIN)
+//   GET  /api/player/:id           -> Public read of player state + pending chronologically sorted ingest queue
+//   POST /api/player/:id           -> Create or update player state (requires PIN; first save registers/claims PIN)
 //   POST /api/player/:id/pin       -> Change PIN (requires oldPin + newPin)
-//   POST /api/ingest               -> Auto-ingest raw Discord ManiaToolkit text (from Tampermonkey userscript; requires ID + PIN)
+//   POST /api/ingest               -> Single-player auto-ingest (requires ID + PIN)
+//   POST /api/ingest-channel       -> Admin-only multi-player channel collector + historical backfill (requires ADMIN_INGEST_KEY)
 //   GET  /api/shared-maps          -> Anonymous community-verified Ranked map metadata pool (no personal PBs/names)
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, X-Pin'
+  'Access-Control-Allow-Headers': 'Content-Type, X-Pin, X-Admin-Key'
 };
+
+const AUTO_UNCLAIMED_SALT = 'AUTO_UNCLAIMED';
+const MTK_SIG_RE = /模擬成績|段位挑戰|修練面板|修練狀態面板|外設裝備商店|成就圖鑑|SunnySR|九大實力指標|九大外設清單/;
 
 function jsonResp(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -61,6 +65,39 @@ function safeEqual(a, b) {
   return diff === 0;
 }
 
+function extractPlayerFromText(text) {
+  const raw = String(text || '');
+  const patterns = [
+    /^([^\n\[｜|]{1,32}?)\s*\[[^\]]+\]\s*[｜|]\s*Mods:/m,
+    /🏋️?\s*([^\n\[「]{1,32}?)\s*(?:\[[^\]]+\]\s*)?的修練面板/,
+    /📋?\s*([^\n\[「]{1,32}?)\s*(?:\[[^\]]+\]\s*)?的修練狀態面板/,
+    /🛒?\s*([^\n「]{1,32}?)\s*的外設裝備商店/,
+    /🏅?\s*([^\n\[「]{1,32}?)\s*(?:\[[^\]]+\]\s*)?的成就圖鑑/
+  ];
+  for (const re of patterns) {
+    const m = raw.match(re);
+    if (m && m[1]) {
+      const cleaned = m[1].replace(/^[\s•·\-*]+|[\s•·\-*]+$/g, '').trim();
+      if (cleaned && cleaned.length <= 32) return cleaned;
+    }
+  }
+  return null;
+}
+
+function sniffSummaryStats(text) {
+  const raw = String(text || '');
+  let totalPP = null, rankedCount = null, achDone = null;
+  const pp1 = raw.match(/(?:模擬總加權\s*PP|模擬總\s*PP)[：:]\s*([\d,]+\.\d+)\s*pp/i);
+  const pp2 = raw.match(/總加權\s*([\d,]+\.\d+)\s*pp/i);
+  if (pp1) totalPP = parseFloat(pp1[1].replace(/,/g, ''));
+  else if (pp2) totalPP = parseFloat(pp2[1].replace(/,/g, ''));
+  const rk = raw.match(/已打\s*(\d+)\s*張\s*Ranked/i);
+  if (rk) rankedCount = parseInt(rk[1], 10);
+  const ach = raw.match(/(?:成就進度|總進度)[：:]\s*(\d+)\s*\/\s*\d+/);
+  if (ach) achDone = parseInt(ach[1], 10);
+  return { totalPP, rankedCount, achDone };
+}
+
 let _schemaReady = false;
 async function ensureSchema(db) {
   if (_schemaReady) return;
@@ -81,10 +118,10 @@ async function ensureSchema(db) {
       player_id TEXT NOT NULL,
       msg_hash TEXT NOT NULL,
       raw_text TEXT NOT NULL,
+      msg_time INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       UNIQUE(player_id, msg_hash)
     )`),
-    db.prepare(`CREATE INDEX IF NOT EXISTS idx_ingest_player_seq ON ingest_queue(player_id, seq)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS shared_maps (
       map_key TEXT PRIMARY KEY,
       bid TEXT NOT NULL,
@@ -101,6 +138,13 @@ async function ensureSchema(db) {
       updated_at INTEGER NOT NULL
     )`)
   ]);
+  // Safe upgrade for existing ingest_queue tables created before msg_time existed
+  try {
+    await db.prepare('ALTER TABLE ingest_queue ADD COLUMN msg_time INTEGER NOT NULL DEFAULT 0').run();
+  } catch (_) {}
+  try {
+    await db.prepare('CREATE INDEX IF NOT EXISTS idx_ingest_player_time ON ingest_queue(player_id, msg_time, seq)').run();
+  } catch (_) {}
   _schemaReady = true;
 }
 
@@ -117,7 +161,7 @@ function requireDB(env) {
 
 async function handleCloudStatus(env) {
   if (!env || !env.DB) {
-    return jsonResp({ ok: true, configured: false, playersCount: 0, sharedMapsCount: 0 });
+    return jsonResp({ ok: true, configured: false, adminConfigured: !!(env && env.ADMIN_INGEST_KEY), playersCount: 0, sharedMapsCount: 0 });
   }
   try {
     await ensureSchema(env.DB);
@@ -126,6 +170,7 @@ async function handleCloudStatus(env) {
     return jsonResp({
       ok: true,
       configured: true,
+      adminConfigured: !!(env && env.ADMIN_INGEST_KEY),
       playersCount: Number(pRow?.c || 0),
       sharedMapsCount: Number(mRow?.c || 0)
     });
@@ -140,7 +185,7 @@ async function handleListPlayers(env) {
   try {
     await ensureSchema(env.DB);
     const res = await env.DB.prepare(
-      'SELECT id, display_name, total_pp, ranked_count, ach_done, updated_at FROM players ORDER BY updated_at DESC LIMIT 200'
+      'SELECT id, display_name, total_pp, ranked_count, ach_done, updated_at FROM players ORDER BY total_pp DESC, updated_at DESC LIMIT 200'
     ).all();
     const players = (res.results || []).map(r => ({
       id: r.id,
@@ -171,16 +216,19 @@ async function handleGetPlayer(request, env, rawId) {
     }
     let pinValid = false;
     const reqPin = String(request.headers.get('X-Pin') || '').trim();
-    if (reqPin.length >= 4) {
+    const isUnclaimed = row.pin_salt === AUTO_UNCLAIMED_SALT;
+    if (reqPin.length >= 4 && !isUnclaimed) {
       const checkHash = await hashPin(row.pin_salt, reqPin);
       pinValid = safeEqual(checkHash, row.pin_hash);
     }
+    // Chronological order by original Discord message timestamp (supports scrolling up to backfill history!)
     const qRes = await env.DB.prepare(
-      'SELECT seq, raw_text, created_at FROM ingest_queue WHERE player_id = ? ORDER BY seq ASC LIMIT 100'
+      'SELECT seq, raw_text, msg_time, created_at FROM ingest_queue WHERE player_id = ? ORDER BY CASE WHEN msg_time > 0 THEN msg_time ELSE created_at END ASC, seq ASC LIMIT 500'
     ).bind(id).all();
     const pendingIngests = (qRes.results || []).map(q => ({
       seq: Number(q.seq),
       rawText: q.raw_text,
+      msgTime: Number(q.msg_time || 0),
       createdAt: Number(q.created_at || 0)
     }));
     let parsedState = null;
@@ -189,6 +237,7 @@ async function handleGetPlayer(request, env, rawId) {
       ok: true,
       exists: true,
       pinValid,
+      unclaimed: isUnclaimed,
       id: row.id,
       displayName: row.display_name,
       totalPP: Number(row.total_pp || 0),
@@ -217,7 +266,6 @@ function sanitizeSharedMaps(maps) {
     if (seen.has(key)) continue;
     const off = Number(m.off), sun = Number(m.sun), notes = Number(m.notes || 0);
     if (!(off > 0.5 && off < 25 && sun > 0.5 && sun < 25)) continue;
-    // Only share maps that actually have verified play data (pbPP != null or notes >= 500 with core)
     if (m.pbPP == null && notes < 500) continue;
     const c1 = Array.isArray(m.core) && validAxes.has(m.core[0]) ? m.core[0] : 'CRD';
     const c2 = Array.isArray(m.core) && validAxes.has(m.core[1]) ? m.core[1] : 'REL';
@@ -270,6 +318,7 @@ async function handleSavePlayer(request, env, rawId) {
     await ensureSchema(env.DB);
     const existing = await env.DB.prepare('SELECT pin_hash, pin_salt FROM players WHERE id = ?').bind(id).first();
     let created = false;
+    let claimed = false;
     if (!existing) {
       const salt = randomSaltHex();
       const hash = await hashPin(salt, pin);
@@ -277,6 +326,14 @@ async function handleSavePlayer(request, env, rawId) {
         'INSERT INTO players (id, display_name, pin_hash, pin_salt, state_json, total_pp, ranked_count, ach_done, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
       ).bind(id, displayName, hash, salt, stateJson, totalPP, rankedCount, achDone, now).run();
       created = true;
+    } else if (existing.pin_salt === AUTO_UNCLAIMED_SALT) {
+      // Auto-created by channel collector: first save with 4+ char PIN claims ownership and sets personal PIN!
+      const salt = randomSaltHex();
+      const hash = await hashPin(salt, pin);
+      await env.DB.prepare(
+        'UPDATE players SET display_name = ?, pin_hash = ?, pin_salt = ?, state_json = ?, total_pp = ?, ranked_count = ?, ach_done = ?, updated_at = ? WHERE id = ?'
+      ).bind(displayName, hash, salt, stateJson, totalPP, rankedCount, achDone, now, id).run();
+      claimed = true;
     } else {
       const checkHash = await hashPin(existing.pin_salt, pin);
       if (!safeEqual(checkHash, existing.pin_hash)) {
@@ -287,11 +344,16 @@ async function handleSavePlayer(request, env, rawId) {
       ).bind(displayName, stateJson, totalPP, rankedCount, achDone, now, id).run();
     }
 
-    // Acknowledge processed ingest queue items if supplied
+    // Acknowledge specific processed ingest queue seqs (safe even when historical messages arrive later!)
     if (Array.isArray(body?.ackSeqs) && body.ackSeqs.length > 0) {
-      const maxSeq = Math.max(...body.ackSeqs.map(n => Number(n) || 0));
-      if (maxSeq > 0) {
-        await env.DB.prepare('DELETE FROM ingest_queue WHERE player_id = ? AND seq <= ?').bind(id, maxSeq).run();
+      const cleanSeqs = [...new Set(body.ackSeqs.map(n => parseInt(n, 10)).filter(n => n > 0))].slice(0, 500);
+      if (cleanSeqs.length) {
+        const chunkSize = 80;
+        for (let i = 0; i < cleanSeqs.length; i += chunkSize) {
+          const part = cleanSeqs.slice(i, i + chunkSize);
+          const ph = part.map(() => '?').join(',');
+          await env.DB.prepare(`DELETE FROM ingest_queue WHERE player_id = ? AND seq IN (${ph})`).bind(id, ...part).run();
+        }
       }
     }
 
@@ -320,7 +382,7 @@ async function handleSavePlayer(request, env, rawId) {
       }
     }
 
-    return jsonResp({ ok: true, created, id, updatedAt: now, sharedUpserts });
+    return jsonResp({ ok: true, created, claimed, id, updatedAt: now, sharedUpserts });
   } catch (err) {
     return jsonResp({ ok: false, error: err?.message || 'Save failed' }, 500);
   }
@@ -364,13 +426,13 @@ async function handleIngest(request, env) {
   const id = normalizePlayerId(body?.id);
   const pin = String(body?.pin || request.headers.get('X-Pin') || '').trim();
   const text = String(body?.text || '').trim();
+  const msgTime = Math.max(0, parseInt(body?.msgTime, 10) || 0);
   if (!id) return jsonResp({ ok: false, error: '無效的玩家 ID' }, 400);
   if (!pin) return jsonResp({ ok: false, error: '缺少 PIN 碼' }, 400);
   if (text.length < 15 || text.length > 24000) {
     return jsonResp({ ok: false, error: '訊息長度不符（需 15–24000 字）' }, 400);
   }
-  // Basic signature check so random non-ManiaToolkit chat text is never queued
-  if (!/模擬成績|段位挑戰|修練面板|修練狀態面板|外設裝備商店|成就圖鑑|SunnySR|九大實力指標|九大外設清單/.test(text)) {
+  if (!MTK_SIG_RE.test(text)) {
     return jsonResp({ ok: false, error: '內容不像是 ManiaToolkit 結算或面板格式，已略過' }, 400);
   }
 
@@ -378,7 +440,7 @@ async function handleIngest(request, env) {
     await ensureSchema(env.DB);
     const existing = await env.DB.prepare('SELECT pin_hash, pin_salt FROM players WHERE id = ?').bind(id).first();
     if (!existing) {
-      return jsonResp({ ok: false, error: `玩家 ID「${id}」尚未在網站建立雲端存檔，請先在網站按一次「☁️ 儲存雲端」建立此 ID 與 PIN 碼` }, 404);
+      return jsonResp({ ok: false, error: `玩家 ID「${id}」尚未建立雲端存檔` }, 404);
     }
     const checkHash = await hashPin(existing.pin_salt, pin);
     if (!safeEqual(checkHash, existing.pin_hash)) {
@@ -389,14 +451,13 @@ async function handleIngest(request, env) {
     const msgHash = await sha256Hex(dedupeKey);
     const now = Date.now();
     const res = await env.DB.prepare(
-      'INSERT OR IGNORE INTO ingest_queue (player_id, msg_hash, raw_text, created_at) VALUES (?, ?, ?, ?)'
-    ).bind(id, msgHash, text, now).run();
+      'INSERT OR IGNORE INTO ingest_queue (player_id, msg_hash, raw_text, msg_time, created_at) VALUES (?, ?, ?, ?, ?)'
+    ).bind(id, msgHash, text, msgTime || now, now).run();
 
-    // Keep queue bounded to latest 100 entries per player
     await env.DB.prepare(`
       DELETE FROM ingest_queue
       WHERE player_id = ? AND seq NOT IN (
-        SELECT seq FROM ingest_queue WHERE player_id = ? ORDER BY seq DESC LIMIT 100
+        SELECT seq FROM ingest_queue WHERE player_id = ? ORDER BY msg_time DESC, seq DESC LIMIT 800
       )
     `).bind(id, id).run();
 
@@ -404,6 +465,113 @@ async function handleIngest(request, env) {
     return jsonResp({ ok: true, id, queued: inserted, duplicate: !inserted });
   } catch (err) {
     return jsonResp({ ok: false, error: err?.message || 'Ingest failed' }, 500);
+  }
+}
+
+async function handleIngestChannel(request, env) {
+  const errResp = requireDB(env);
+  if (errResp) return errResp;
+
+  const expectedKey = String(env.ADMIN_INGEST_KEY || '').trim();
+  if (!expectedKey) {
+    return jsonResp({
+      ok: false,
+      error: '尚未在 Cloudflare Worker Settings → Variables and Secrets 設定 ADMIN_INGEST_KEY'
+    }, 503);
+  }
+
+  let body;
+  try { body = await request.json(); } catch (_) { return jsonResp({ ok: false, error: 'JSON 格式錯誤' }, 400); }
+
+  const givenKey = String(request.headers.get('X-Admin-Key') || body?.adminKey || '').trim();
+  if (!givenKey || !safeEqual(givenKey, expectedKey)) {
+    return jsonResp({ ok: false, error: 'ADMIN_INGEST_KEY 驗證失敗' }, 403);
+  }
+
+  const rawItems = Array.isArray(body?.items)
+    ? body.items
+    : (body?.text ? [{ playerId: body.playerId, msgId: body.msgId, msgTime: body.msgTime, text: body.text }] : []);
+  if (!rawItems.length) {
+    return jsonResp({ ok: false, error: '缺少 items 或 text' }, 400);
+  }
+
+  const items = rawItems.slice(0, 30);
+  const now = Date.now();
+  let queued = 0, duplicates = 0, skipped = 0;
+  const playersTouched = new Set();
+
+  try {
+    await ensureSchema(env.DB);
+    for (const it of items) {
+      const text = String(it?.text || '').trim();
+      if (text.length < 15 || text.length > 24000 || !MTK_SIG_RE.test(text)) {
+        skipped++;
+        continue;
+      }
+      const detectedName = String(it?.playerId || '').trim() || extractPlayerFromText(text);
+      const pid = normalizePlayerId(detectedName);
+      if (!pid) {
+        skipped++;
+        continue;
+      }
+      const msgTime = Math.max(0, parseInt(it?.msgTime, 10) || now);
+      const dedupeKey = it?.msgId ? `id:${String(it.msgId).slice(0, 64)}` : `txt:${text}`;
+      const msgHash = await sha256Hex(dedupeKey);
+
+      // Ensure player row exists (auto-creates public profile; first owner save can claim with PIN)
+      await env.DB.prepare(
+        'INSERT OR IGNORE INTO players (id, display_name, pin_hash, pin_salt, state_json, total_pp, ranked_count, ach_done, updated_at) VALUES (?, ?, ?, ?, ?, 0, 0, 0, ?)'
+      ).bind(pid, pid, 'UNCLAIMED', AUTO_UNCLAIMED_SALT, '{}', msgTime).run();
+
+      const ins = await env.DB.prepare(
+        'INSERT OR IGNORE INTO ingest_queue (player_id, msg_hash, raw_text, msg_time, created_at) VALUES (?, ?, ?, ?, ?)'
+      ).bind(pid, msgHash, text, msgTime, now).run();
+
+      if ((ins?.meta?.changes || 0) > 0) {
+        queued++;
+        playersTouched.add(pid);
+        // Lightly refresh roster summary numbers if this message is newer than stored updated_at
+        const sniff = sniffSummaryStats(text);
+        if (sniff.totalPP != null || sniff.rankedCount != null || sniff.achDone != null) {
+          await env.DB.prepare(`
+            UPDATE players SET
+              total_pp = CASE WHEN ? IS NOT NULL AND (? >= updated_at OR total_pp = 0) THEN ? ELSE total_pp END,
+              ranked_count = CASE WHEN ? IS NOT NULL AND (? >= updated_at OR ranked_count = 0) THEN ? ELSE ranked_count END,
+              ach_done = CASE WHEN ? IS NOT NULL AND (? >= updated_at OR ach_done = 0) THEN ? ELSE ach_done END,
+              updated_at = CASE WHEN ? > updated_at THEN ? ELSE updated_at END
+            WHERE id = ?
+          `).bind(
+            sniff.totalPP, msgTime, sniff.totalPP,
+            sniff.rankedCount, msgTime, sniff.rankedCount,
+            sniff.achDone, msgTime, sniff.achDone,
+            msgTime, msgTime, pid
+          ).run();
+        }
+      } else {
+        duplicates++;
+      }
+    }
+
+    // Prune any touched player's queue to newest 800 messages
+    for (const pid of playersTouched) {
+      await env.DB.prepare(`
+        DELETE FROM ingest_queue
+        WHERE player_id = ? AND seq NOT IN (
+          SELECT seq FROM ingest_queue WHERE player_id = ? ORDER BY msg_time DESC, seq DESC LIMIT 800
+        )
+      `).bind(pid, pid).run();
+    }
+
+    return jsonResp({
+      ok: true,
+      received: items.length,
+      queued,
+      duplicates,
+      skipped,
+      playersTouched: [...playersTouched]
+    });
+  } catch (err) {
+    return jsonResp({ ok: false, error: err?.message || 'Channel ingest failed' }, 500);
   }
 }
 
@@ -470,8 +638,8 @@ async function handleManiaFarmer(request) {
 
 async function handleTitlesSync() {
   const queries = [
-    { status: 1, amount: 1000, offset: 0 }, // Newest 1,000 Ranked
-    { status: 4, amount: 500,  offset: 0 }  // Newest 500 Loved
+    { status: 1, amount: 1000, offset: 0 },
+    { status: 4, amount: 500,  offset: 0 }
   ];
   const seen = new Set();
   const rows = [];
@@ -534,6 +702,7 @@ export default {
       if (pathname === '/api/players' && request.method === 'GET') return handleListPlayers(env);
       if (pathname === '/api/shared-maps' && request.method === 'GET') return handleSharedMaps(env);
       if (pathname === '/api/ingest' && request.method === 'POST') return handleIngest(request, env);
+      if (pathname === '/api/ingest-channel' && request.method === 'POST') return handleIngestChannel(request, env);
 
       const pinMatch = pathname.match(/^\/api\/player\/([^/]+)\/pin$/);
       if (pinMatch && request.method === 'POST') return handleChangePin(request, env, pinMatch[1]);
