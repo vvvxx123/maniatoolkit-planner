@@ -982,7 +982,7 @@ function getDefaultState() {
       { bid:'5269878', title:'Camellia - Kikai No Tsubasa [Celtic Gearheart]', mod:'HTV2', off:8.29, sun:7.51, len:'11:07', ln:59, core:['CRD','REL'], notes:12000, pbPP:null, pbAcc:null },
       { bid:'5058169', title:'beatMARIO - Flandre-S (Camellia Remix) [Calamity]', mod:'V2', off:8.48, sun:7.55, len:'4:14', ln:30, core:['CRD','SPD'], notes:6000, pbPP:null, pbAcc:null },
       { bid:'5575205', title:'Gardens - Counting Breaths feat. eili [Cycles]', mod:'V2', off:8.66, sun:7.59, len:'5:35', ln:48, core:['CRD','REL'], notes:7000, pbPP:null, pbAcc:null },
-      { bid:'5280625', title:'Camellia - magical, very magical world [farewell]', mod:'V2', off:8.59, sun:7.63, len:'4:02', ln:48, core:['CRD','REL'], notes:5500, pbPP:null, pbAcc:null },
+      { bid:'5280625', title:'Camellia - magical, very magical world [farewell]', mod:'V2', off:8.59, sun:7.63, len:'4:02', ln:48, core:['CRD','JACK'], notes:6046, pbPP:null, pbAcc:null },
       { bid:'4983215', title:'USAO & Kobaryo - WACCA ULTRA DREAM MEGAMIX [FANTASY]', mod:'DTV2', off:8.22, sun:7.63, len:'3:52', ln:18, core:['JACK','SPD'], notes:5000, pbPP:null, pbAcc:null },
       { bid:'4832317', title:'San-Z - Burning Desires [Arsonist]', mod:'DTV2', off:8.41, sun:7.77, len:'1:31', ln:71, core:['CRD','TECH'], notes:3083, pbPP:null, pbAcc:null },
       { bid:'5105790', title:'ETIA. - On And On!! feat. Jenga [And Or Nor Not]', mod:'DTV2', off:8.71, sun:7.99, len:'2:38', ln:55, core:['CRD','REL'], notes:4200, pbPP:null, pbAcc:null }
@@ -1050,13 +1050,15 @@ function getDefaultState() {
 }
 
 const STORAGE_KEY = 'maniatoolkit_dashboard_pages_v1';
+const MODEL_VER = 12;
 let state = loadState();
-// Stamp baseline raw prediction on legacy history entries once so stat/periph/talent sliders always shift predictions smoothly
+// Stamp baseline raw prediction on legacy/stale history entries whenever MODEL_VER bumps so old formula snapshots never bias new predictions
 function ensureHistorySnapshots() {
   if (!state || !Array.isArray(state.history)) return;
   for (const h of state.history) {
-    if (h.snapRawA320 == null && h.sun) {
+    if ((h.snapRawA320 == null || h.snapVer !== MODEL_VER) && h.sun) {
       h.snapRawA320 = rawPredictA320({ sun: h.sun, mod: h.mod, lenSec: h.lenSec || 300, ln: h.ln ?? 50, core: h.core || ['CRD', 'REL'] }).a320;
+      h.snapVer = MODEL_VER;
     }
   }
 }
@@ -1501,10 +1503,11 @@ function rawPredictA320(mapObj, opts = {}) {
   const cAvg = (eff[core[0]] + eff[core[1]]) / 2.0;
   const lnRelW = (lnPct >= 25 && !core.includes('REL')) ? 0.06 : 0.0;
   let effPower = (0.48 - lnRelW) * cAvg + lnRelW * eff.REL + 0.16 * eff.TECH + 0.11 * eff.STA + 0.09 * eff.ACC + 0.08 * eff.FOC + 0.08 * eff.CON;
-  // Shortboard mitigation from Hexagon talent
-  const minCore = Math.min(eff[core[0]], eff[core[1]], eff.TECH, eff.FOC + 8);
+  // Shortboard mitigation from Hexagon talent (includes REL shortboard on LN>=30% maps)
+  let minCore = Math.min(eff[core[0]], eff[core[1]], eff.TECH, eff.FOC + 8);
+  if (lnPct >= 30) minCore = Math.min(minCore, eff.REL);
   const shortboardGap = Math.max(0, cAvg - minCore);
-  const shortPen = shortboardGap * (hasTalent('hex') ? 0.08 : 0.11);
+  const shortPen = shortboardGap * (hasTalent('hex') ? 0.12 : 0.16);
   effPower -= shortPen;
   // LN Wall hold-stamina & multi-finger pressure relief
   if (hasTalent('lnwall') && lnPct >= 30) effPower += 2.2;
@@ -1518,7 +1521,7 @@ function rawPredictA320(mapObj, opts = {}) {
   const val = calcVal(mapObj.sun, mod);
   const gap = val - effPower + lenAdj;
   const over = Math.max(0, gap - 1.0);
-  let a320 = 0.967 - 0.0038 * gap - 0.00026 * over * over;
+  let a320 = 0.967 - 0.0038 * gap - 0.00034 * over * over;
 
   // Soft ceiling based on ACC (cross-player calibrated on ACC 50..60: ~98.4% at ACC 51, ~98.8% at ACC 60)
   const accCeil = Math.min(0.996, 0.988 + (eff.ACC - 63) * 0.00055 + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
@@ -1822,15 +1825,22 @@ function predictMap(mapObj, isTenPull = false) {
   let priorSigma = (0.0022 + Math.max(0, base.gap - 2.0) * 0.00038) * (isDT ? 2.15 : 0.85) * noteScale * conScale;
   if (hasTalent('lnwall') && lnPct >= 30) priorSigma *= 0.88;
 
-  // Empirical per-map adjustment ONLY when >=3 runs exist (prevents a single lucky 1-run PB from inflating mean & double-counting 10-pull!)
+  // Asymmetric per-map empirical calibration:
+  // - Negative residual (map is harder/trappier than model, e.g. SEV-26 / magical / Becoming Myself): apply immediately from >=1 run
+  // - Positive residual (could be a single lucky high-roll PB): require >=3 runs so 1-run PB never double-counts with 10-pull!
   const emp = getMapEmpiricalProfile(mapObj);
   let meanA320 = base.a320 + calib;
   let sigma = priorSigma;
-  if (emp && emp.totalRuns >= 3) {
-    const wEmp = emp.totalRuns / (emp.totalRuns + 2.0);
+  if (emp && emp.totalRuns >= 1) {
     const residual = emp.snapBias != null ? (emp.snapBias - calib) : (emp.meanA320 - meanA320);
-    meanA320 += wEmp * residual;
-    if (emp.obsSigma != null) {
+    if (residual < 0) {
+      const wEmp = emp.totalRuns / (emp.totalRuns + 1.0);
+      meanA320 += wEmp * residual;
+    } else if (emp.totalRuns >= 3) {
+      const wEmp = emp.totalRuns / (emp.totalRuns + 2.0);
+      meanA320 += wEmp * residual;
+    }
+    if (emp.obsSigma != null && emp.totalRuns >= 2) {
       const wVar = (emp.totalRuns - 1.0) / (emp.totalRuns + 2.0);
       sigma = (1.0 - wVar) * priorSigma + wVar * emp.obsSigma;
     }
@@ -3229,7 +3239,7 @@ function parseDiscordText(raw, forceOverwrite = false) {
       acc: item.acc, avgAcc: item.avgAcc, ma: item.ma, ur: item.ur,
       pp: item.pp, avgPP: item.avgPP, runs: item.runs, ppSeq: item.ppSeq,
       counts: item.counts, core: item.core, advice: item.advice,
-      lenSec: itemLenSec, ln: itemLn, snapRawA320: snapRaw
+      lenSec: itemLenSec, ln: itemLn, snapRawA320: snapRaw, snapVer: MODEL_VER
     });
 
     if (!item.ranked) {
