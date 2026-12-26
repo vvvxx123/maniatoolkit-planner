@@ -151,17 +151,6 @@
   }
   .talent-desc { font-size: 12px; color: var(--muted); margin-top: 5px; }
 
-  /* Evaluator result box */
-  .eval-box {
-    background: linear-gradient(135deg, rgba(16,185,129,.08), rgba(56,189,248,.08));
-    border: 1px solid rgba(56,189,248,.35); border-radius: 12px; padding: 14px 16px;
-  }
-  .eval-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 12px 0; }
-  @media (max-width: 720px) { .eval-grid { grid-template-columns: repeat(2, 1fr); } }
-  .eval-stat { background: rgba(11,14,23,.7); border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
-  .eval-stat .l { font-size: 11px; color: var(--muted); }
-  .eval-stat .v { font-size: 18px; font-weight: 700; margin-top: 2px; }
-
   .toast {
     position: fixed; right: 20px; bottom: 20px; background: #10b981; color: #052e16;
     font-weight: 700; padding: 10px 16px; border-radius: 10px; box-shadow: 0 8px 25px rgba(0,0,0,.4);
@@ -3334,7 +3323,7 @@ function parseDiscordText(raw, forceOverwrite = false) {
 
 // ==================== MASTER RENDER & EVENTS (LAZY PER-TAB + CACHED) ====================
 let _activeTab = 'profile';
-const _dirtyTabs = { profile: true, maps: true, dan: true, ach: true };
+const _dirtyTabs = { profile: true, maps: true, import: true, dan: true, ach: true };
 
 let _trecTimer = null;
 function renderTabIfDirty(tab, light = false) {
@@ -4072,7 +4061,7 @@ const ACHIEVEMENTS = [
   // ⚙️ 匠心獨具
   { id:'lv50', cat:'匠心獨具', name:'半百修為', flavor:'把其中一項基本功磨練到半程里程碑。', cond:'任一軸達 Lv.50' },
   { id:'lv100', cat:'匠心獨具', name:'登峰造極', flavor:'讓某一條能力軸觸碰真正的極限。', cond:'任一軸達 Lv.100' },
-  { id:'balanced', cat:'匠心獨具', name:'穩固地基', flavor:'沒有任何明顯短板的均衡成長。', cond:'九軸均達門檻（已解）' },
+  { id:'balanced', cat:'匠心獨具', name:'穩固地基', flavor:'沒有任何明顯短板的均衡成長。', cond:'條件推測：九軸均達一定門檻（如全軸 Lv.40+）' },
   { id:'all100', cat:'匠心獨具', name:'九維完全體', flavor:'九條軸線同時撐滿整張雷達圖。', cond:'九軸全達 Lv.100' },
   { id:'gear4', cat:'匠心獨具', name:'神兵入手', flavor:'將某件外設升級到傳說中的最高階。', cond:'任一外設升到 4★ MAX' },
   { id:'gear_all', cat:'匠心獨具', name:'頂級電競房', flavor:'從耳機到隔音室，全都換上最高規格。', cond:'全部 9 件外設達 4★（36/36★）' },
@@ -4126,6 +4115,77 @@ function evaluateAchievement(a) {
   };
 
   switch (a.id) {
+    case 'first_play':
+      return { feas:'NOW', msg:'立即可解！使用 !play 任意打完 1 張 Ranked 4K 圖即可解鎖。' };
+    case 'pp100': case 'pp200': case 'pp400': case 'pp600': {
+      const req = { pp100:100, pp200:200, pp400:400, pp600:600 }[a.id];
+      return maxPP >= req
+        ? { feas:'NOW', msg:`目前最高單曲已達 ${maxPP.toFixed(1)} pp（達標 ≥ ${req} pp）！` }
+        : { feas: maxPP >= req * 0.78 ? 'SOON' : 'HARD', msg:`目前最高單曲 ${maxPP.toFixed(1)} pp，挑「🗺️ 圖庫」前排高 Δ 圖即可往 ${req} pp 推進。` };
+    }
+    case 'tot5k': case 'tot10k': {
+      const req = a.id === 'tot5k' ? 5000 : 10000;
+      return state.totalPP >= req
+        ? { feas:'NOW', msg:`目前總加權已達 ${state.totalPP.toFixed(0)} pp（達標 ≥ ${req.toLocaleString()} pp）！` }
+        : { feas: state.totalPP >= req * 0.75 ? 'SOON' : 'HARD', msg:`目前總加權 ${state.totalPP.toFixed(0)} / ${req.toLocaleString()} pp（還差 ${(req - state.totalPP).toFixed(0)} pp），多刷不同張高 Δ 圖填滿 Top 100 BP 升最快。` };
+    }
+    case 'dan1': return danTip('reg_1', '常規 1 段');
+    case 'dan10': return danTip('reg_10', '常規 10 段');
+    case 'dan_greek': return danTip('reg_alpha', '常規 α 段');
+    case 'ln1': return danTip('ln_1', 'LN 1 段');
+    case 'ln10': return danTip('ln_10', 'LN 10 段');
+    case 'dual10': {
+      const r10 = danTip('reg_10', '常規 10 段'), l10 = danTip('ln_10', 'LN 10 段');
+      return { feas:(r10.feas === 'NOW' && l10.feas === 'NOW') ? 'NOW' : 'SOON', msg:`常規 10 段與 LN 10 段皆通過即解鎖第 2 天賦格｜常規10：${r10.msg}；LN10：${l10.msg}` };
+    }
+    case 'fc_mid':
+      return { feas:'NOW', msg:'挑一張估值低於你戰力 15 以上的 3★~4.5★ Ranked 圖開 ScoreV1 或 V2 連刷即可輕鬆 0 Miss FC。' };
+    case 'acc99':
+      return { feas:'NOW', msg:'挑一張估值遠低於你戰力的低星（2★~4★）Ranked 圖即可輕鬆打出 ≥99% 準度。' };
+    case 'acc_hard':
+      return { feas: maxLv >= 55 ? 'NOW' : 'SOON', msg:'挑高 Δ 且估值低於戰力 6~10 的中星 Ranked 圖（約 5★~6.5★），刷 98%~99%+ 即可觸發。' };
+    case 'hr_v2':
+      return { feas: effAcc >= 55 ? 'NOW' : 'SOON', msg:'找估值低於你戰力 10 以上的低中星圖開啟 +HRV2 打出高準度即可解鎖。' };
+    case 'dt_acc':
+      return { feas:'NOW', msg:'找原星 3★~4.5★（+DT 後估值仍低於你戰力 10 以上）的 Ranked 圖開 +DT / +DTV2 打高準度即可。' };
+    case 'acc998':
+      return { feas: effAcc >= 58 ? 'NOW' : 'SOON', msg:'開 ScoreV1（不加 v2，300 也算 100%！）刷估值遠低於戰力的 4★~5★ 短圖最容易出 ≥99.80%！', cmd:`${state.cmdPrefix} https://osu.ppy.sh/b/5575808 dt` };
+    case 'lv50':
+      return maxLv >= 50
+        ? { feas:'NOW', msg:`目前最高軸已達 Lv.${maxLv}（達標 Lv.50）！` }
+        : { feas: maxLv >= 38 ? 'SOON' : 'HARD', msg:`目前最高軸 Lv.${maxLv} / 50，集中點單一主力軸很快達成。` };
+    case 'balanced':
+      return minLv >= 40
+        ? { feas:'NOW', msg:`目前最低軸已達 Lv.${minLv}，九軸均衡成長中！` }
+        : { feas:'SOON', msg:`目前最低軸 Lv.${minLv}，把落後軸一起補到 Lv.40+ 即可達成均衡門檻。` };
+    case 'gear4':
+      return hasMaxGear
+        ? { feas:'NOW', msg:'已擁有 4★ MAX 外設！' }
+        : { feas: totalStars >= 12 ? 'SOON' : 'HARD', msg:`任一件外設升到 4★ MAX（總計需 1400 GP：100+200+350+750），目前持有 ${state.gp} GP。` };
+    case 'jackpot':
+      return { feas:'NOW', msg:'刷 Ranked 圖隨機開出稀有 GP 大獎即解鎖；裝備「💎 裝備獵人」可讓大獎率加倍！' };
+    case 'wysi':
+      return { feas:'SOON', msg:'純彩蛋（727 相關數值：72.7% / 727 判定 / 727 pp 等），平常 10 連刷圖隨緣觸發。' };
+    case 'choke1':
+      return { feas:'NOW', msg:'打估值接近戰力下緣的圖時很容易剛好打出 1 Miss，平常刷圖自然解鎖。' };
+    case 'doorfail':
+      return { feas:'NOW', msg:'挑戰預估準度落在門檻下方 0.5%~1.5% 的段位時很容易差一點點沒過而觸發。' };
+    case 'exact_acc':
+      return { feas:'SOON', msg:'結算準度剛好停在整數 .00%（例如 95.00% / 100.00%），刷低星 ScoreV1 圖容易出 100.00%！' };
+    case 'late_night':
+      return { feas:'NOW', msg:'立即可解！在凌晨時段（約 00:00~05:00）遊玩任意一張圖即觸發。' };
+    case 'masochist':
+      return { feas:'NOW', msg:'立即可解！任選一張圖開啟 +HRV2（或 +DTHRV2）遊玩一場即可觸發。' };
+    case 'reset_build':
+      return { feas:'NOW', msg:'立即可解！在修練面板執行一次洗點／重置能力配點即可解鎖。' };
+    case 'palindrome':
+      return { feas:'SOON', msg:'純隨機數字彩蛋（準度或 PP 為左右對稱迴文，如 94.49%），10 連刷圖時很常順便中。' };
+    case 'time_paradox':
+      return { feas:'NOW', msg:'立即可解！對任意一張圖同時開 ht hr v2 遊玩一場即可觸發。', cmd:`${state.cmdPrefix} https://osu.ppy.sh/b/5540799 ht hr v2` };
+    case 'clutch_pass':
+      return { feas:'SOON', msg:'挑戰段位時剛好壓在門檻線（96.00%~96.10% 或 97.00%~97.10%）通關即可觸發。' };
+    case 'midnight_fc':
+      return { feas:'NOW', msg:'在 00:00 剛換日後幾分鐘內，用 1★~2★ 超簡單低星圖打一場 0 Miss FC 即可穩解！', cmd:`${state.cmdPrefix} https://osu.ppy.sh/b/360801` };
     case 'pp1000':
       return maxPP >= 900
         ? { feas:'SOON', msg:`目前最高單曲 ${maxPP.toFixed(1)} pp，挑高 Δ 9.5★~10★ 圖 10 連衝刺` }
@@ -4258,13 +4318,47 @@ function evaluateAchievement(a) {
       };
     }
     case 'broke_god': {
-      if (!hasMaxGear) return { feas:'HARD', msg:'需先把任一件外設升到 4★ MAX，再把剩餘 GP 剛好花到剩 0 GP。' };
-      const targets = [200, 350, 750];
-      const nextT = targets.find(t => t >= state.gp) || 750;
-      const diff = nextT - state.gp;
-      return state.gp === 0
-        ? { feas:'NOW', msg:'你已有 4★ 神兵且 GP 為 0，若尚未觸發可重開商店或再花到剛好 0 GP 測試！' }
-        : { feas:'SOON', msg:`超好控！你已有 4★ MAX 外設；目前 ${state.gp} GP，只要把 GP 湊到剛好 ${nextT} GP（還差 ${diff} GP；若已超過 350 可先花 200 重抽或湊 750 升 4★ 外設）一次花光變 0 GP 即可！` };
+      // Check whether current state.gp can be spent down to exact 0 GP using real unmaxed peripheral upgrades + 200 GP talent rerolls
+      const gp = Math.max(0, Number(state.gp) || 0);
+      if (hasMaxGear && gp === 0) {
+        return { feas:'NOW', msg:'你已有 4★ 神兵且目前剛好 0 GP！若尚未觸發，可試著在商店消費或重抽後再次歸零。' };
+      }
+      const upgCosts = STATS.filter(s => (state.periphs[s.key] || 0) < 4).map(s => ({
+        cost: PERIPH_COST[(state.periphs[s.key] || 0) + 1],
+        label: `${s.periph}(${PERIPH_COST[(state.periphs[s.key] || 0) + 1]}GP)`,
+        makesMax: (state.periphs[s.key] || 0) === 3
+      }));
+      let exactPlan = null;
+      if (gp > 0 && gp <= 3000) {
+        const dp = new Map([[0, { steps: [], hasMax: hasMaxGear }]]);
+        for (const u of upgCosts) {
+          const entries = [...dp.entries()];
+          for (const [sum, info] of entries) {
+            const ns = sum + u.cost;
+            if (ns <= gp && !dp.has(ns)) {
+              dp.set(ns, { steps: [...info.steps, u.label], hasMax: info.hasMax || u.makesMax });
+            }
+          }
+        }
+        for (const [sum, info] of dp.entries()) {
+          const rem = gp - sum;
+          if (rem >= 0 && rem % 200 === 0 && info.hasMax) {
+            const rerolls = rem / 200;
+            const steps = [...info.steps, ...(rerolls > 0 ? [`天賦重抽×${rerolls}(${rem}GP)`] : [])];
+            if (!exactPlan || steps.length < exactPlan.length) exactPlan = steps;
+          }
+        }
+      }
+      if (exactPlan) {
+        return { feas:'NOW', msg:`🎯 目前正好 ${gp} GP 可直接花光歸零！消費組合：${exactPlan.join(' ＋ ')} → 剛好 0 GP 立即解鎖！` };
+      }
+      if (!hasMaxGear) {
+        return { feas:'HARD', msg:`需先有任一 4★ MAX 外設（750 GP）且當下剛好 0 GP；因打圖掉 GP 為隨機（未必每場掉），無法精準補個位數，建議等 GP 剛好踩中可花光整數（如 750 / 950 / 1100）時一次清零。` };
+      }
+      return {
+        feas:'SOON',
+        msg:`你已有 4★ 神兵，目前 ${gp} GP（現有商店與 200 GP 重抽組合無法剛好花完）。因打圖掉 GP 屬隨機且未必會掉，無法硬控固定增量；建議等 GP 接近可花光整數（如 200 / 350 / 400 / 550 / 750）時改打「單場」（不要 10 連以免跳過頭），一踩中可整除花光的數值就立刻清零！`
+      };
     }
     case 'comeback':
       return {
