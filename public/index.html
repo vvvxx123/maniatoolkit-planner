@@ -1059,6 +1059,7 @@ function getDefaultState() {
       { id:'ln_yokaze', tier:16, name:'LN 16段・夜風（Yokaze｜LN 頂層）', bid:'5772164', sunny:8.95, od:8.5, targetAcc:97.0, bestAcc:0, core:['CRD','REL'], lenSec:696, lenStr:'11:36', isLN:true, tag:'LN 終極輪迴 (OD 8.5)', weights:{ CRD:0.24, REL:0.24, STA:0.16, TECH:0.11, FOC:0.09, SPD:0.07, ACC:0.05, CON:0.04 } }
     ],
     maps: buildDefaultMaps(pbMaps),
+    panelSnapshots: [],
     history: []
   };
 }
@@ -1072,6 +1073,86 @@ function isStatsAnchored(st = state) {
   if (st.statsAnchored === false) return false;
   // Backward-compatible detection for existing local saves created before statsAnchored flag existed
   return Object.values(st.stats).filter(v => Number(v) !== 30).length >= 5;
+}
+
+function upsertPanelSnapshot(kind, time, payload) {
+  if (!time || time <= 0) return true; // manual paste -> always latest
+  if (!Array.isArray(state.panelSnapshots)) state.panelSnapshots = [];
+  const ex = state.panelSnapshots.find(s => s.kind === kind && Math.abs(s.time - time) <= 5000);
+  if (ex) {
+    Object.assign(ex, payload, { time: Math.max(ex.time, time) });
+  } else {
+    state.panelSnapshots.push({ kind, time, ...payload });
+  }
+  state.panelSnapshots.sort((a, b) => a.time - b.time);
+  if (state.panelSnapshots.length > 60) {
+    state.panelSnapshots = state.panelSnapshots.slice(-60);
+  }
+  const sameKind = state.panelSnapshots.filter(s => s.kind === kind);
+  const newestTime = sameKind.length ? sameKind[sameKind.length - 1].time : 0;
+  return time >= newestTime;
+}
+
+// Retroactively anchor buffered plays once an earlier !修練 / !裝備 panel is scrolled & captured!
+function reanchorHistoryFromTimeline() {
+  if (!state || !Array.isArray(state.history) || !Array.isArray(state.panelSnapshots)) return 0;
+  const statsSnaps = state.panelSnapshots.filter(s => s.kind === 'stats' && s.stats).sort((a, b) => a.time - b.time);
+  const periphSnaps = state.panelSnapshots.filter(s => s.kind === 'periphs' && s.periphs).sort((a, b) => a.time - b.time);
+  let newlyAnchored = 0;
+
+  for (const h of state.history) {
+    if (!h.msgTime || h.msgTime <= 0) continue;
+    let sSnap = null;
+    for (let i = statsSnaps.length - 1; i >= 0; i--) {
+      if (statsSnaps[i].time <= h.msgTime) { sSnap = statsSnaps[i]; break; }
+    }
+    if (!sSnap) {
+      // No earlier !修練 panel scrolled yet -> keep buffered (PB retained, calibration paused until earlier panel arrives)
+      h.pendingAnchor = true;
+      h.calibSkip = true;
+      h.snapRawA320 = null;
+      continue;
+    }
+    let pSnap = null;
+    for (let i = periphSnaps.length - 1; i >= 0; i--) {
+      if (periphSnaps[i].time <= h.msgTime) { pSnap = periphSnaps[i]; break; }
+    }
+    let drifted = false;
+    const advLvM = h.advice && h.advice.match(/Lv\.(\d+)/i);
+    const advAxis = h.advice ? mapSkillName(h.advice) : null;
+    if (advAxis && advLvM) {
+      const advLv = parseInt(advLvM[1], 10);
+      const snapLv = Number(sSnap.stats[advAxis]) || 30;
+      if (Math.abs(advLv - snapLv) >= 2) drifted = true;
+    }
+    if (drifted) {
+      h.pendingAnchor = false;
+      h.calibSkip = true;
+      h.snapRawA320 = null;
+      continue;
+    }
+    const wasPending = !!h.pendingAnchor || !!h.calibSkip;
+    const useStats = { ...sSnap.stats };
+    const usePeriphs = pSnap ? { ...pSnap.periphs } : { ...state.periphs };
+    const useTalents = Array.isArray(sSnap.talents) ? [...sSnap.talents] : [...state.talents];
+    const origS = state.stats, origP = state.periphs, origT = state.talents;
+    state.stats = useStats; state.periphs = usePeriphs; state.talents = useTalents;
+    try {
+      h.snapRawA320 = h.sun
+        ? rawPredictA320({ sun: h.sun, mod: h.mod, lenSec: h.lenSec || 300, ln: h.ln ?? 50, core: h.core || ['CRD', 'REL'] }).a320
+        : null;
+      h.snapVer = MODEL_VER;
+      h.snapStats = useStats;
+      h.snapPeriphs = usePeriphs;
+      h.snapTalents = useTalents;
+      h.pendingAnchor = false;
+      h.calibSkip = false;
+      if (wasPending) newlyAnchored++;
+    } finally {
+      state.stats = origS; state.periphs = origP; state.talents = origT;
+    }
+  }
+  return newlyAnchored;
 }
 
 // Stamp baseline raw prediction on legacy/stale history entries whenever MODEL_VER bumps
@@ -1413,6 +1494,7 @@ function mergeLoadedState(parsed) {
     merged.dans = mergedDans;
   }
   if (!Array.isArray(merged.unlockedAchs)) merged.unlockedAchs = [];
+  if (!Array.isArray(merged.panelSnapshots)) merged.panelSnapshots = [];
   dedupeState(merged);
   return merged;
 }
@@ -2854,15 +2936,17 @@ function renderCalibSummary() {
   const el = document.getElementById('calib-summary');
   if (!el) return;
   const prof = getCalibProfile();
-  const skipCnt = state.history.filter(h => h.calibSkip).length;
+  const pendCnt = state.history.filter(h => h.pendingAnchor).length;
+  const skipCnt = state.history.filter(h => h.calibSkip && !h.pendingAnchor).length;
   const anchored = isStatsAnchored();
   const fmt = (v, n) => `<b>${v >= 0 ? '+' : ''}${(v * 100).toFixed(2)}%</b> <span style="color:var(--muted);">(${n}筆)</span>`;
   document.getElementById('chk-autocalib').checked = !!state.autoCalib;
   el.innerHTML = `
-    ${!anchored ? `<div class="note warn" style="margin-bottom:8px;">⚠️ <b>尚未收錄此玩家的 <code>!修練</code> 面板</b>：目前所有成績僅完整保留於 BP 榜與紀錄，已自動暫停誤差校準（在頻道打一次 <code>!修練</code> 與 <code>!裝備</code> 即可自動錨定真實能力並啟用預測）。</div>` : ''}
-    已載入實戰樣本：<b>${state.history.length} 筆</b>${skipCnt > 0 ? ` <span style="color:var(--gold);">（其中 ${skipCnt} 筆因當下能力未知／已升級漂移，僅保留 PB 不參與偏移校準）</span>` : ''} ｜ <b>分情境自動校準（不因切換天賦歪掉）</b>：<br>
+    ${!anchored ? `<div class="note warn" style="margin-bottom:8px;">⚠️ <b>尚未收錄此玩家的 <code>!修練</code> 面板</b>：目前所有成績僅完整保留於 BP 榜與紀錄，已自動暫停誤差校準（在頻道打一次 <code>!修練</code> 或往前翻到面板後即自動啟用）。</div>` : ''}
+    ${pendCnt > 0 ? `<div class="note" style="margin-bottom:8px;border-left-color:var(--cyan);">⏳ <b>暫存待錨定：${pendCnt} 筆遊玩紀錄</b>（尚未翻到該時間點之前的 <code>!修練</code> 面板；往前捲動掃到面板後會自動回溯配對能力並納入校準）。</div>` : ''}
+    已載入實戰樣本：<b>${state.history.length} 筆</b>${skipCnt > 0 ? ` <span style="color:var(--gold);">（其中 ${skipCnt} 筆因中途升級漂移，僅保留 PB 不參與偏移校準）</span>` : ''} ｜ <b>分情境自動校準（不因切換天賦歪掉）</b>：<br>
     全域 ${fmt(prof.GLOBAL, prof.counts.GLOBAL)} ｜ LN ${fmt(prof.LN, prof.counts.LN)} ｜ 純Rice ${fmt(prof.RICE, prof.counts.RICE)} ｜ DT ${fmt(prof.DT, prof.counts.DT)} ｜ HR ${fmt(prof.HR, prof.counts.HR)}<br>
-    <span style="color:var(--muted);">每筆具能力錨點的實測皆會封存「當時能力／裝備／天賦快照」；即使日後升級或歷史回溯，也不會拿錯的能力去污染預測公式。</span>
+    <span style="color:var(--muted);">已建立時間軸面板快照 <b>${(state.panelSnapshots || []).length} 筆</b>：每筆遊玩自動對齊「它之前最近一張已更新完畢的面板」並封存能力快照。</span>
   `;
 }
 
@@ -2881,7 +2965,7 @@ function mapSkillName(str) {
   return null;
 }
 
-function parseDiscordText(raw, forceOverwrite = false) {
+function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
   const logs = [];
   let updated = 0;
   let skippedDup = 0;
@@ -2900,17 +2984,40 @@ function parseDiscordText(raw, forceOverwrite = false) {
     ['FOC', /Concentration[^Lv\n]*Lv\.(\d+)/i]
   ];
   let statHits = 0;
+  const parsedStats = { ...state.stats };
   for (const [k, rx] of statRegexes) {
     const m = raw.match(rx);
     if (m) {
-      const lv = parseInt(m[1], 10);
-      if (forceOverwrite || lv > state.stats[k]) state.stats[k] = lv;
+      parsedStats[k] = parseInt(m[1], 10);
       statHits++;
+    }
+  }
+  const inlineTalM = raw.match(/天賦[：:]\s*([^\n]+)/);
+  let parsedInlineTalents = null;
+  if (inlineTalM && !/第\s*1\s*格[：:]/.test(raw)) {
+    const parts = inlineTalM[1].split(/[＋+、,]/).map(s => s.trim()).filter(Boolean);
+    const matchedIds = [];
+    for (const part of parts) {
+      const found = TALENTS.find(t => t.id !== 'none' && part.includes(t.name.replace(/^[^\u4e00-\u9fffA-Za-z0-9]+/, '').trim()));
+      if (found && !matchedIds.includes(found.id)) matchedIds.push(found.id);
+    }
+    if (matchedIds.length) {
+      parsedInlineTalents = [matchedIds[0] || 'none', matchedIds[1] || 'none', matchedIds[2] || 'none'];
     }
   }
   if (statHits >= 3) {
     state.statsAnchored = true;
-    logs.push(`✅ 已同步修練面板 <b>${statHits} 項能力等級</b>${forceOverwrite ? '（強制覆蓋）' : '（自動取較高值）'}！`);
+    const isLatestStats = upsertPanelSnapshot('stats', msgTime, {
+      stats: { ...parsedStats },
+      talents: parsedInlineTalents ? [...parsedInlineTalents] : [...state.talents]
+    });
+    if (isLatestStats) {
+      for (const k of Object.keys(parsedStats)) {
+        if (forceOverwrite || msgTime > 0 || parsedStats[k] > state.stats[k]) state.stats[k] = parsedStats[k];
+      }
+      if (parsedInlineTalents) state.talents = [...parsedInlineTalents];
+    }
+    logs.push(`✅ 已同步修練面板 <b>${statHits} 項能力等級</b>${isLatestStats ? (forceOverwrite ? '（強制覆蓋）' : '') : '（已存為歷史時間軸錨點，保留最新面板）'}！`);
     updated++;
   }
   const tpM = raw.match(/可用\s*TP[：:]\s*(\d+)/);
@@ -2930,19 +3037,10 @@ function parseDiscordText(raw, forceOverwrite = false) {
       updated++;
     }
   }
-  const inlineTalM = raw.match(/天賦[：:]\s*([^\n]+)/);
-  if (inlineTalM && !/第\s*1\s*格[：:]/.test(raw)) {
-    const parts = inlineTalM[1].split(/[＋+、,]/).map(s => s.trim()).filter(Boolean);
-    const matchedIds = [];
-    for (const part of parts) {
-      const found = TALENTS.find(t => t.id !== 'none' && part.includes(t.name.replace(/^[^\u4e00-\u9fffA-Za-z0-9]+/, '').trim()));
-      if (found && !matchedIds.includes(found.id)) matchedIds.push(found.id);
-    }
-    if (matchedIds.length) {
-      state.talents = [matchedIds[0] || 'none', matchedIds[1] || 'none', matchedIds[2] || 'none'];
-      logs.push(`🧬 從修練面板同步天賦 → <b>${matchedIds.map(id => TALENT_MAP[id]?.name || id).join(' ＋ ')}</b>`);
-      updated++;
-    }
+  if (parsedInlineTalents && statHits < 3) {
+    state.talents = [...parsedInlineTalents];
+    logs.push(`🧬 同步天賦 → <b>${parsedInlineTalents.filter(x => x !== 'none').map(id => TALENT_MAP[id]?.name || id).join(' ＋ ')}</b>`);
+    updated++;
   }
 
   // 1b. Check Peripheral Shop text (e.g. 音訊延遲 ★★☆☆)
@@ -2952,16 +3050,22 @@ function parseDiscordText(raw, forceOverwrite = false) {
     ['TECH','譜面皮膚'], ['CON','桌面固定'], ['FOC','隔音環境']
   ];
   let periphHits = 0;
+  const parsedPeriphs = { ...state.periphs };
   for (const [k, label] of periphNames) {
     const pm = raw.match(new RegExp(label + '[^\\n★☆]*([★☆]{1,4})'));
     if (pm) {
-      const stars = (pm[1].match(/★/g) || []).length;
-      if (forceOverwrite || stars > state.periphs[k]) state.periphs[k] = stars;
+      parsedPeriphs[k] = (pm[1].match(/★/g) || []).length;
       periphHits++;
     }
   }
   if (periphHits >= 2) {
-    logs.push(`🖥️ 已同步外設裝備 <b>${periphHits} 項星數</b>（總階數 ${Object.values(state.periphs).reduce((a,b)=>a+b,0)}/36）！`);
+    const isLatestPeriph = upsertPanelSnapshot('periphs', msgTime, { periphs: { ...parsedPeriphs } });
+    if (isLatestPeriph) {
+      for (const k of Object.keys(parsedPeriphs)) {
+        if (forceOverwrite || msgTime > 0 || parsedPeriphs[k] > state.periphs[k]) state.periphs[k] = parsedPeriphs[k];
+      }
+    }
+    logs.push(`🖥️ 已同步外設裝備 <b>${periphHits} 項星數</b>（總階數 ${Object.values(state.periphs).reduce((a,b)=>a+b,0)}/36${isLatestPeriph ? '' : '｜歷史錨點'}）！`);
     updated++;
   }
 
@@ -3250,6 +3354,8 @@ function parseDiscordText(raw, forceOverwrite = false) {
       pp: item.pp, avgPP: item.avgPP, runs: item.runs, ppSeq: item.ppSeq,
       counts: item.counts, core: item.core, advice: item.advice,
       lenSec: itemLenSec, ln: itemLn,
+      msgTime: msgTime > 0 ? msgTime : 0,
+      pendingAnchor: msgTime > 0 && calibSkip,
       calibSkip,
       snapRawA320: snapRaw,
       snapVer: calibSkip ? null : MODEL_VER,
@@ -3374,6 +3480,7 @@ function parseDiscordText(raw, forceOverwrite = false) {
 
   // Final pass: guarantee every history score is synced to maps and no duplicate rows remain
   dedupeState(state);
+  if (msgTime > 0) reanchorHistoryFromTimeline();
 
   return { updated, skippedDup, logs };
 }
@@ -4610,19 +4717,21 @@ async function applyPendingIngests(pendingIngests, id, canWrite) {
   const ackSeqs = [];
   for (const item of pendingIngests) {
     if (!item || !item.rawText) continue;
-    const res = parseDiscordText(item.rawText, false);
+    const tMs = Number(item.msgTime || item.createdAt || 0);
+    const res = parseDiscordText(item.rawText, false, tMs);
     ackSeqs.push(item.seq);
     if (item.seq > _cloudLastSeq) _cloudLastSeq = item.seq;
     if (res.updated > 0) appliedMsgs++;
   }
   if (ackSeqs.length > 0) {
+    const anchored = reanchorHistoryFromTimeline();
     ensureHistorySnapshots();
     renderAll();
     if (canWrite) {
       await saveCloudPlayer({ ackSeqs, silent: true });
     }
-    if (appliedMsgs > 0) {
-      showToast(`⚡ 已自動套用 ${appliedMsgs} 筆雲端收錄的結算！`);
+    if (appliedMsgs > 0 || anchored > 0) {
+      showToast(`⚡ 已套用 ${appliedMsgs} 筆雲端結算${anchored > 0 ? `（並自動回溯錨定 ${anchored} 筆暫存紀錄！）` : '！'}`);
     }
   }
   return appliedMsgs;

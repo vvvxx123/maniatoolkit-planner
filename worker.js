@@ -19,6 +19,7 @@ const CORS_HEADERS = {
 
 const AUTO_UNCLAIMED_SALT = 'AUTO_UNCLAIMED';
 const MTK_SIG_RE = /模擬成績|段位挑戰|修練面板|修練狀態面板|外設裝備商店|成就圖鑑|SunnySR|九大實力指標|九大外設清單/;
+const MTK_PANEL_RE = /修練面板|外設裝備商店|修練狀態面板|成就圖鑑/;
 
 function jsonResp(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -447,7 +448,10 @@ async function handleIngest(request, env) {
       return jsonResp({ ok: false, error: 'PIN 碼錯誤' }, 403);
     }
 
-    const dedupeKey = body?.msgId ? `id:${String(body.msgId).slice(0, 64)}` : `txt:${text}`;
+    // Interactive panels (!修練 / !裝備 / !狀態 / !成就) are edited in-place on the same Discord message ID,
+    // so deduplicate panels by content hash while plays deduplicate by msgId!
+    const isPanelMsg = MTK_PANEL_RE.test(text);
+    const dedupeKey = (!isPanelMsg && body?.msgId) ? `id:${String(body.msgId).slice(0, 64)}` : `txt:${text}`;
     const msgHash = await sha256Hex(dedupeKey);
     const now = Date.now();
     const res = await env.DB.prepare(
@@ -515,7 +519,8 @@ async function handleIngestChannel(request, env) {
         continue;
       }
       const msgTime = Math.max(0, parseInt(it?.msgTime, 10) || now);
-      const dedupeKey = it?.msgId ? `id:${String(it.msgId).slice(0, 64)}` : `txt:${text}`;
+      const isPanelMsg = MTK_PANEL_RE.test(text);
+      const dedupeKey = (!isPanelMsg && it?.msgId) ? `id:${String(it.msgId).slice(0, 64)}` : `txt:${text}`;
       const msgHash = await sha256Hex(dedupeKey);
 
       // Ensure player row exists (auto-creates public profile; first owner save can claim with PIN)
