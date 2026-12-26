@@ -1897,9 +1897,27 @@ function predictDan(d, isHighRoll = false, statOverride = null, periphOverride =
   const eff = getEffectiveStats(ctx).withTalent;
   state.stats = origStats; state.periphs = origPeriphs;
 
-  const w = d.weights || (d.isLN
+  const rawW = d.weights || (d.isLN
     ? { CRD:0.23, REL:0.23, STA:0.15, SPD:0.10, TECH:0.10, FOC:0.08, CON:0.06, ACC:0.05 }
     : { STA:0.24, SPD:0.22, TECH:0.19, FOC:0.11, ACC:0.10, CON:0.08, JACK:0.06 });
+  // Rebalance CON/FOC down to <=3.5% each (4-player calibrated via HeiKaPi CON/FOC 30 Dan run) & reallocate to gameplay axes
+  const w = {};
+  let excess = 0, playSum = 0;
+  for (const [k, wt] of Object.entries(rawW)) {
+    if (k === 'CON' || k === 'FOC') {
+      const nv = Math.min(wt, 0.035);
+      excess += (wt - nv);
+      w[k] = nv;
+    } else {
+      w[k] = wt;
+      playSum += wt;
+    }
+  }
+  if (playSum > 0 && excess > 0) {
+    for (const k of Object.keys(w)) {
+      if (k !== 'CON' && k !== 'FOC') w[k] += excess * (w[k] / playSum);
+    }
+  }
   let wSum = 0, effPower = 0;
   for (const [k, wt] of Object.entries(w)) {
     effPower += (eff[k] || 50) * wt;
@@ -1907,26 +1925,26 @@ function predictDan(d, isHighRoll = false, statOverride = null, periphOverride =
   }
   if (wSum > 0) effPower /= wSum;
 
-  // Shortboard drag (includes FOC >= 0.08 on 9-12 min marathons)
-  const keyAxes = Object.keys(w).filter(k => w[k] >= 0.08);
-  const minAxis = Math.min(...keyAxes.map(k => eff[k] || 50));
-  const shortPen = Math.max(0, effPower - minAxis) * (hasTalent('hex') ? 0.09 : 0.13);
+  // Shortboard drag (gameplay axes only: exclude CON, FOC, ACC so low CON/FOC don't falsely crush Dan prediction!)
+  const keyAxes = Object.keys(w).filter(k => k !== 'CON' && k !== 'FOC' && k !== 'ACC' && w[k] >= 0.08);
+  const minAxis = keyAxes.length ? Math.min(...keyAxes.map(k => eff[k] || 50)) : effPower;
+  const shortPen = Math.max(0, effPower - minAxis) * (hasTalent('hex') ? 0.08 : 0.11);
   effPower -= shortPen;
   if (hasTalent('lnwall') && d.isLN) effPower += 2.2;
 
   // Marathon length & OD 9.0 pressure
   const lenMin = (d.lenSec || 480) / 60;
-  let lenPen = lenMin >= 9 ? 1.15 : lenMin >= 6.5 ? 0.75 : 0.3;
+  let lenPen = lenMin >= 9 ? 0.85 : lenMin >= 6.5 ? 0.55 : 0.2;
   if (hasTalent('marathon')) lenPen *= 0.5;
   if (hasTalent('bigheart')) lenPen *= 0.8;
-  const odPen = ((d.od || 8.0) - 8.0) * Math.max(0.3, 1.2 - (eff.ACC - 63) / 35);
+  const odPen = ((d.od || 8.0) - 8.0) * Math.max(0.25, 0.9 - (eff.ACC - 63) / 40);
 
   const val = 10.8 * d.sunny - 8.65;
   const gap = val - effPower + lenPen + odPen;
   const over = Math.min(16.0, Math.max(0, gap - 1.0));
   const tail = Math.max(0, gap - 17.0);
-  let a320 = 0.962 - 0.0039 * gap - 0.00027 * over * over - 0.0022 * tail;
-  if (hasTalent('v2judge') && d.isLN) a320 += 0.0025;
+  let a320 = 0.964 - 0.0039 * gap - 0.00027 * over * over - 0.0022 * tail;
+  if (hasTalent('v2judge') && d.isLN) a320 += 0.0018;
   if (hasTalent('accocd')) a320 += 0.0018;
   if (hasTalent('metro')) a320 += (d.isLN ? 0.0015 : 0.0026);
   if (hasTalent('reader')) a320 += (d.isLN ? 0.0015 : 0.0032);
