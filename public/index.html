@@ -226,21 +226,13 @@
     </div>
   </div>
 
-  <!-- CLOUD SYNC BAR (OPEN COLLABORATIVE PER-PLAYER ID) -->
+  <!-- CLOUD SYNC BAR (MINIMAL AUTO-SYNC PER-PLAYER SELECTOR) -->
   <div class="cloud-bar" id="cloud-bar">
     <span class="cloud-badge" id="cloud-badge">☁️ 檢查雲端連線中...</span>
-    <input type="text" id="cloud-id" list="cloud-player-list" placeholder="選擇或輸入玩家 ID" style="width:185px;" />
-    <datalist id="cloud-player-list"></datalist>
-    <button class="btn sm sec" id="btn-cloud-load" title="從共同資料庫讀取此玩家的最新資料">📥 載入 ID</button>
-    <button class="btn sm" id="btn-cloud-save" title="將目前畫面狀態儲存回雲端（免密碼）">☁️ 儲存雲端</button>
-    <button class="btn sm sec" id="btn-cloud-share" title="複製 ?id= 分享網址">🔗 分享網址</button>
-    <label class="checkbox-pill" style="padding:3px 8px;font-size:12px;" title="勾選後：導入結算自動存雲端，並每 15 秒自動接收頻道掃描的新結算">
-      <input type="checkbox" id="chk-cloud-autosync" checked /> 自動同步
-    </label>
-    <label class="checkbox-pill" style="padding:3px 8px;font-size:12px;" title="儲存時匿名分享 Ranked 譜面星數/物量/核心至全站共用池（不含任何個人 ID 或成績）">
-      <input type="checkbox" id="chk-cloud-sharemaps" checked /> 匿名共用圖譜
-    </label>
-    <button class="btn sm sec" id="btn-cloud-refresh" style="margin-left:auto;" title="立即檢查雲端最新收錄的結算並更新畫面">🔄 同步最新</button>
+    <select id="cloud-id" style="min-width:220px;padding:5px 9px;font-size:12.5px;border-radius:7px;" title="切換玩家 ID（自動載入並同步最新數據）">
+      <option value="">— 選擇玩家 ID —</option>
+    </select>
+    <button class="btn sm sec" id="btn-cloud-refresh" style="margin-left:auto;" title="立即拉取最新掃描收錄的結算與玩家清單">🔄 同步最新</button>
   </div>
 
   <!-- TABS -->
@@ -1481,11 +1473,13 @@ function loadState() {
     const def = getDefaultState(); dedupeState(def); return def;
   }
 }
-let _isViewingOther = false;
+let _suppressAutoSave = false;
 function saveState() {
-  if (_isViewingOther) return;
   state.localUpdatedAt = Date.now();
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  if (!_suppressAutoSave && typeof scheduleCloudAutoSave === 'function') {
+    scheduleCloudAutoSave();
+  }
 }
 
 // ==================== MATH ENGINE (EXACT VERIFIED FORMULAS) ====================
@@ -4602,7 +4596,7 @@ document.getElementById('ach-list').addEventListener('click', e => {
   if (cp) navigator.clipboard.writeText(cp).then(() => showToast('已複製指令：' + cp));
 });
 
-// ==================== CLOUD D1 SYNC (OPEN COLLABORATIVE PER-PLAYER ID) ====================
+// ==================== CLOUD D1 SYNC (MINIMAL ALWAYS-ON AUTO-SYNC) ====================
 const CLOUD_CFG_KEY = 'maniatoolkit_cloud_cfg_v1';
 let _cloudConfigured = false;
 let _cloudLoadedId = '';
@@ -4615,25 +4609,13 @@ let _cloudPollBusy = false;
 function loadCloudCfg() {
   try {
     const o = JSON.parse(localStorage.getItem(CLOUD_CFG_KEY) || '{}');
-    return {
-      id: String(o.id || '').trim(),
-      autoSync: o.autoSync !== false,
-      shareMaps: o.shareMaps !== false
-    };
+    return { id: String(o.id || '').trim() };
   } catch (_) {
-    return { id: '', autoSync: true, shareMaps: true };
+    return { id: '' };
   }
 }
-function saveCloudCfg(cfg) {
-  localStorage.setItem(CLOUD_CFG_KEY, JSON.stringify(cfg));
-}
-
-function getCloudInputs() {
-  return {
-    id: (document.getElementById('cloud-id')?.value || '').trim(),
-    autoSync: !!document.getElementById('chk-cloud-autosync')?.checked,
-    shareMaps: !!document.getElementById('chk-cloud-sharemaps')?.checked
-  };
+function saveCloudCfg(id) {
+  localStorage.setItem(CLOUD_CFG_KEY, JSON.stringify({ id: String(id || '').trim() }));
 }
 
 function setCloudBadge(text, cls = '') {
@@ -4643,10 +4625,6 @@ function setCloudBadge(text, cls = '') {
   el.className = 'cloud-badge' + (cls ? ' ' + cls : '');
 }
 
-function syncCloudCfgFromInputs() {
-  saveCloudCfg(getCloudInputs());
-}
-
 async function refreshCloudRoster() {
   if (!_cloudConfigured) return;
   try {
@@ -4654,11 +4632,21 @@ async function refreshCloudRoster() {
     const j = await r.json();
     if (!j.ok || !Array.isArray(j.players)) return;
     _cloudRosterIds = new Set(j.players.map(p => String(p.id)));
-    const dl = document.getElementById('cloud-player-list');
-    if (dl) {
-      dl.innerHTML = j.players.map(p =>
-        `<option value="${String(p.id).replace(/"/g, '&quot;')}">${String(p.displayName || p.id).replace(/</g, '&lt;')} (${Number(p.totalPP || 0).toFixed(0)} pp)</option>`
-      ).join('');
+    const sel = document.getElementById('cloud-id');
+    if (sel) {
+      const curVal = _cloudLoadedId || sel.value || '';
+      const opts = ['<option value="">— 選擇玩家 ID —</option>'];
+      for (const p of j.players) {
+        const pid = String(p.id);
+        const lbl = `${String(p.displayName || pid)} (${Number(p.totalPP || 0).toFixed(0)} pp)`;
+        opts.push(`<option value="${pid.replace(/"/g, '&quot;')}">${lbl.replace(/</g, '&lt;')}</option>`);
+      }
+      if (curVal && !_cloudRosterIds.has(curVal)) {
+        opts.push(`<option value="${curVal.replace(/"/g, '&quot;')}">${curVal.replace(/</g, '&lt;')}</option>`);
+      }
+      opts.push('<option value="__NEW__">➕ 新增自訂玩家 ID...</option>');
+      sel.innerHTML = opts.join('');
+      if (curVal) sel.value = curVal;
     }
   } catch (_) {}
 }
@@ -4695,7 +4683,8 @@ async function syncSharedMapsFromCloud() {
       }
     }
     if (added > 0 || enriched > 0) {
-      renderAll(true);
+      _suppressAutoSave = true;
+      try { renderAll(true); } finally { _suppressAutoSave = false; }
     }
   } catch (_) {}
 }
@@ -4715,7 +4704,8 @@ async function applyPendingIngests(pendingIngests, id) {
   if (ackSeqs.length > 0) {
     const anchored = reanchorHistoryFromTimeline();
     ensureHistorySnapshots();
-    renderAll();
+    _suppressAutoSave = true;
+    try { renderAll(); } finally { _suppressAutoSave = false; }
     await saveCloudPlayer({ targetId: id, ackSeqs, silent: true });
     if (appliedMsgs > 0 || anchored > 0) {
       showToast(`⚡ 已同步 ${appliedMsgs} 筆最新結算${anchored > 0 ? `（並回溯錨定 ${anchored} 筆暫存紀錄！）` : '！'}`);
@@ -4726,11 +4716,9 @@ async function applyPendingIngests(pendingIngests, id) {
 
 async function loadCloudPlayer(targetId, { silent = false } = {}) {
   const id = String(targetId || '').trim();
-  if (!id) { if (!silent) showToast('請先選擇或輸入要載入的玩家 ID！'); return false; }
-  if (!_cloudConfigured) {
-    if (!silent) showToast('尚未在 Cloudflare 後台綁定 D1 資料庫（名稱 DB）');
-    return false;
-  }
+  if (!id || id === '__NEW__') return false;
+  if (!_cloudConfigured) return false;
+  clearTimeout(_cloudAutoSaveTimer);
   try {
     const r = await fetch(`/api/player/${encodeURIComponent(id)}`);
     const j = await r.json();
@@ -4739,27 +4727,35 @@ async function loadCloudPlayer(targetId, { silent = false } = {}) {
       return false;
     }
     if (!j.exists) {
-      if (!silent) showToast(`雲端尚無「${id}」，按「☁️ 儲存雲端」即可建立！`);
+      if (!silent) showToast(`雲端尚無「${id}」`);
       return false;
     }
-    _isViewingOther = false;
-    _cloudLoadedId = id;
+    const resolvedId = String(j.id || id);
+    _cloudLoadedId = resolvedId;
     _cloudLastUpdatedAt = Number(j.updatedAt || 0);
     _cloudLastSeq = 0;
 
-    state = mergeLoadedState(j.state && typeof j.state === 'object' ? j.state : {});
-    ensureHistorySnapshots();
-    renderAll();
+    _suppressAutoSave = true;
+    try {
+      state = mergeLoadedState(j.state && typeof j.state === 'object' ? j.state : {});
+      ensureHistorySnapshots();
+      renderAll();
+    } finally {
+      _suppressAutoSave = false;
+    }
 
-    const idInput = document.getElementById('cloud-id');
-    if (idInput) idInput.value = id;
-    saveCloudCfg({ ...getCloudInputs(), id });
-    setCloudBadge(`🟢 雲端連線：${id}${state.danTitle ? ' ' + state.danTitle : ''}`, 'ok');
+    const sel = document.getElementById('cloud-id');
+    if (sel) sel.value = resolvedId;
+    saveCloudCfg(resolvedId);
+    if (history.replaceState) {
+      history.replaceState(null, '', `${location.pathname}?id=${encodeURIComponent(resolvedId)}`);
+    }
+    setCloudBadge(`🟢 ${resolvedId}${state.danTitle ? ' ' + state.danTitle : ''}`, 'ok');
 
     if (Array.isArray(j.pendingIngests) && j.pendingIngests.length > 0) {
-      await applyPendingIngests(j.pendingIngests, id);
+      await applyPendingIngests(j.pendingIngests, resolvedId);
     } else if (!silent) {
-      showToast(`☁️ 已載入「${id}」的雲端資料（可自由調整與儲存）`);
+      showToast(`☁️ 已切換至「${resolvedId}」`);
     }
     return true;
   } catch (err) {
@@ -4768,45 +4764,34 @@ async function loadCloudPlayer(targetId, { silent = false } = {}) {
   }
 }
 
-async function saveCloudPlayer({ targetId = '', ackSeqs = [], silent = false } = {}) {
-  const inp = getCloudInputs();
-  const id = String(targetId || inp.id || _cloudLoadedId || '').trim();
-  if (!id) { if (!silent) showToast('請先輸入玩家 ID！'); return false; }
-  if (!_cloudConfigured) {
-    if (!silent) showToast('尚未在 Cloudflare 後台綁定 D1 資料庫（名稱 DB）');
-    return false;
-  }
+async function saveCloudPlayer({ targetId = '', ackSeqs = [], silent = true } = {}) {
+  const id = String(targetId || _cloudLoadedId || '').trim();
+  if (!id || id === '__NEW__' || !_cloudConfigured) return false;
   try {
     const r = await fetch(`/api/player/${encodeURIComponent(id)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ displayName: id, state, ackSeqs, shareMaps: inp.shareMaps })
+      body: JSON.stringify({ displayName: id, state, ackSeqs, shareMaps: true })
     });
     const j = await r.json();
     if (!j.ok) {
-      if (!silent) showToast('❌ 雲端儲存失敗：' + (j.error || `HTTP ${r.status}`));
+      if (!silent) showToast('❌ 雲端同步失敗：' + (j.error || `HTTP ${r.status}`));
       return false;
     }
-    _isViewingOther = false;
     _cloudLoadedId = id;
     _cloudLastUpdatedAt = Number(j.updatedAt || Date.now());
-    saveCloudCfg({ ...inp, id });
-    saveState();
-    setCloudBadge(`🟢 雲端連線：${id}${state.danTitle ? ' ' + state.danTitle : ''}`, 'ok');
+    saveCloudCfg(id);
+    setCloudBadge(`🟢 ${id}${state.danTitle ? ' ' + state.danTitle : ''}`, 'ok');
     refreshCloudRoster();
-    if (!silent) {
-      showToast(j.created ? `🎉 已建立「${id}」雲端檔案！` : `☁️ 已儲存「${id}」至雲端！`);
-    }
+    if (!silent) showToast(`☁️ 已同步「${id}」至雲端`);
     return true;
-  } catch (err) {
-    if (!silent) showToast('❌ 雲端寫入失敗：' + (err?.message || '網路錯誤'));
+  } catch (_) {
     return false;
   }
 }
 
 function scheduleCloudAutoSave() {
-  const cfg = getCloudInputs();
-  if (!_cloudConfigured || !cfg.autoSync || !cfg.id) return;
+  if (!_cloudConfigured || !_cloudLoadedId) return;
   clearTimeout(_cloudAutoSaveTimer);
   _cloudAutoSaveTimer = setTimeout(() => {
     saveCloudPlayer({ silent: true });
@@ -4815,29 +4800,31 @@ function scheduleCloudAutoSave() {
 
 async function pollCloudInbox(manual = false) {
   if (_cloudPollBusy || !_cloudConfigured) return;
-  const cfg = getCloudInputs();
-  const targetId = _cloudLoadedId || cfg.id;
+  if (manual) await refreshCloudRoster();
+  const targetId = _cloudLoadedId || loadCloudCfg().id;
   if (!targetId) {
-    if (manual) showToast('請先在上方選擇或輸入玩家 ID！');
+    if (manual) showToast('請先從下拉選單選擇一位玩家！');
     return;
   }
-  if (!manual && (!cfg.autoSync || document.hidden)) return;
+  if (!manual && document.hidden) return;
   _cloudPollBusy = true;
   try {
     const r = await fetch(`/api/player/${encodeURIComponent(targetId)}`);
     const j = await r.json();
-    if (!j.ok || !j.exists) {
-      if (manual) showToast('雲端尚無此 ID，按「☁️ 儲存雲端」即可建立！');
-      return;
-    }
+    if (!j.ok || !j.exists) return;
     let didAnything = false;
     const remoteTs = Number(j.updatedAt || 0);
     if (remoteTs > _cloudLastUpdatedAt + 1000 && remoteTs > (state.localUpdatedAt || 0) && j.state) {
-      state = mergeLoadedState(j.state);
-      ensureHistorySnapshots();
-      _cloudLastUpdatedAt = remoteTs;
-      _cloudLastSeq = 0;
-      renderAll();
+      _suppressAutoSave = true;
+      try {
+        state = mergeLoadedState(j.state);
+        ensureHistorySnapshots();
+        _cloudLastUpdatedAt = remoteTs;
+        _cloudLastSeq = 0;
+        renderAll();
+      } finally {
+        _suppressAutoSave = false;
+      }
       didAnything = true;
     }
     if (Array.isArray(j.pendingIngests) && j.pendingIngests.length > 0) {
@@ -4854,62 +4841,44 @@ async function pollCloudInbox(manual = false) {
 
 async function initCloudSync() {
   const cfg = loadCloudCfg();
-  const idEl = document.getElementById('cloud-id');
-  const autoEl = document.getElementById('chk-cloud-autosync');
-  const shareEl = document.getElementById('chk-cloud-sharemaps');
-  if (idEl && cfg.id) idEl.value = cfg.id;
-  if (autoEl) autoEl.checked = cfg.autoSync;
-  if (shareEl) shareEl.checked = cfg.shareMaps;
-
   try {
     const r = await fetch('/api/cloud/status');
     const j = await r.json();
     _cloudConfigured = !!(j.ok && j.configured);
     if (!_cloudConfigured) {
-      setCloudBadge('⚠️ D1 未綁定（目前純本機運作）', 'warn');
+      setCloudBadge('⚠️ D1 未綁定（純本機）', 'warn');
       return;
     }
-    setCloudBadge(`☁️ 雲端就緒（${j.playersCount || 0} 人 / ${j.sharedMapsCount || 0} 共用圖）`);
+    setCloudBadge(`☁️ 雲端就緒（${j.playersCount || 0} 人）`);
     await refreshCloudRoster();
     syncSharedMapsFromCloud();
 
     const params = new URLSearchParams(location.search);
     const urlId = (params.get('id') || params.get('u') || '').trim();
-    if (urlId) {
-      await loadCloudPlayer(urlId, { silent: false });
-    } else if (cfg.id && cfg.autoSync) {
-      await loadCloudPlayer(cfg.id, { silent: true });
+    const initialId = urlId || cfg.id;
+    if (initialId) {
+      await loadCloudPlayer(initialId, { silent: !urlId });
     }
     setInterval(() => pollCloudInbox(false), 15000);
   } catch (_) {
-    setCloudBadge('☁️ 本機模式（離線）');
+    setCloudBadge('☁️ 離線本機');
   }
 }
 
 // Cloud bar event bindings
-['cloud-id', 'chk-cloud-autosync', 'chk-cloud-sharemaps'].forEach(eid => {
-  const el = document.getElementById(eid);
-  if (el) el.addEventListener('input', syncCloudCfgFromInputs);
-  if (el) el.addEventListener('change', syncCloudCfgFromInputs);
-});
-document.getElementById('cloud-id')?.addEventListener('change', e => {
+document.getElementById('cloud-id')?.addEventListener('change', async e => {
   const picked = (e.target.value || '').trim();
-  if (picked && _cloudRosterIds.has(picked) && picked !== _cloudLoadedId) {
+  if (picked === '__NEW__') {
+    const customId = (prompt('請輸入要建立的新玩家 ID：') || '').trim();
+    if (!customId) { e.target.value = _cloudLoadedId || ''; return; }
+    _cloudLoadedId = customId;
+    await saveCloudPlayer({ targetId: customId, silent: false });
+    if (history.replaceState) history.replaceState(null, '', `${location.pathname}?id=${encodeURIComponent(customId)}`);
+    return;
+  }
+  if (picked && picked !== _cloudLoadedId) {
     loadCloudPlayer(picked, { silent: false });
   }
-});
-document.getElementById('btn-cloud-load')?.addEventListener('click', () => {
-  const id = (document.getElementById('cloud-id')?.value || '').trim();
-  loadCloudPlayer(id, { silent: false });
-});
-document.getElementById('btn-cloud-save')?.addEventListener('click', () => {
-  saveCloudPlayer({ silent: false });
-});
-document.getElementById('btn-cloud-share')?.addEventListener('click', () => {
-  const id = (document.getElementById('cloud-id')?.value || _cloudLoadedId || '').trim();
-  if (!id) { showToast('請先選擇或輸入一個玩家 ID！'); return; }
-  const shareUrl = `${location.origin}${location.pathname}?id=${encodeURIComponent(id)}`;
-  navigator.clipboard.writeText(shareUrl).then(() => showToast('已複製分享網址：' + shareUrl));
 });
 document.getElementById('btn-cloud-refresh')?.addEventListener('click', () => pollCloudInbox(true));
 
