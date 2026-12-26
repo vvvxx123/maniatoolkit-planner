@@ -1063,6 +1063,7 @@ function reanchorHistoryFromTimeline() {
   if (!state || !Array.isArray(state.history) || !Array.isArray(state.panelSnapshots)) return 0;
   const statsSnaps = state.panelSnapshots.filter(s => s.kind === 'stats' && s.stats).sort((a, b) => a.time - b.time);
   const periphSnaps = state.panelSnapshots.filter(s => s.kind === 'periphs' && s.periphs).sort((a, b) => a.time - b.time);
+  const talentSnaps = state.panelSnapshots.filter(s => s.kind === 'talents' && Array.isArray(s.talents)).sort((a, b) => a.time - b.time);
   let newlyAnchored = 0;
 
   for (const h of state.history) {
@@ -1110,7 +1111,13 @@ function reanchorHistoryFromTimeline() {
       continue;
     }
     const wasPending = !!h.pendingAnchor || !!h.calibSkip;
-    const useTalents = Array.isArray(sSnap.talents) ? [...sSnap.talents] : [...state.talents];
+    let tSnap = null;
+    for (let i = talentSnaps.length - 1; i >= 0; i--) {
+      if (talentSnaps[i].time <= h.msgTime) { tSnap = talentSnaps[i]; break; }
+    }
+    const useTalents = (tSnap && (!sSnap || tSnap.time >= sSnap.time))
+      ? [...tSnap.talents]
+      : (Array.isArray(sSnap.talents) ? [...sSnap.talents] : [...state.talents]);
     const origS = state.stats, origP = state.periphs, origT = state.talents;
     state.stats = useStats; state.periphs = usePeriphs; state.talents = useTalents;
     try {
@@ -3059,10 +3066,16 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
       updated++;
     }
   }
-  if (parsedInlineTalents && statHits < 3) {
-    state.talents = [...parsedInlineTalents];
-    logs.push(`🧬 同步天賦 → <b>${parsedInlineTalents.filter(x => x !== 'none').map(id => TALENT_MAP[id]?.name || id).join(' ＋ ')}</b>`);
-    updated++;
+  if (parsedInlineTalents) {
+    const isLatestTal = upsertPanelSnapshot('talents', msgTime, { talents: [...parsedInlineTalents] });
+    if (isLatestTal) {
+      state.talents = [...parsedInlineTalents];
+      window._savedTalentsBackup = null;
+    }
+    if (statHits < 3) {
+      logs.push(`🧬 同步天賦 → <b>${parsedInlineTalents.filter(x => x !== 'none').map(id => TALENT_MAP[id]?.name || id).join(' ＋ ')}</b>${isLatestTal ? '' : '（歷史錨點）'}`);
+      updated++;
+    }
   }
 
   // 1b. Check Peripheral Shop text (e.g. 音訊延遲 ★★☆☆)
@@ -3107,19 +3120,30 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
     updated++;
   }
   let talentHits = 0;
+  const parsedSlotTalents = [...state.talents];
   for (let slot = 1; slot <= 3; slot++) {
     const sm = raw.match(new RegExp(`第\\s*${slot}\\s*格[：:]\\s*([^\\n（(]+)`));
     if (sm) {
       const cleanName = sm[1].trim();
-      const found = TALENTS.find(t => t.id !== 'none' && cleanName.includes(t.name.replace(/^[^\u4e00-\u9fffA-Za-z0-9]+/, '').trim()));
-      if (found) {
-        state.talents[slot - 1] = found.id;
+      if (/^(無|空|未裝備|尚未解鎖|鎖定|-|—)$/.test(cleanName)) {
+        parsedSlotTalents[slot - 1] = 'none';
         talentHits++;
+      } else {
+        const found = TALENTS.find(t => t.id !== 'none' && cleanName.includes(t.name.replace(/^[^\u4e00-\u9fffA-Za-z0-9]+/, '').trim()));
+        if (found) {
+          parsedSlotTalents[slot - 1] = found.id;
+          talentHits++;
+        }
       }
     }
   }
   if (talentHits > 0) {
-    logs.push(`🧬 已同步天賦面板 <b>${talentHits} 格天賦</b>！`);
+    const isLatestTal = upsertPanelSnapshot('talents', msgTime, { talents: [...parsedSlotTalents] });
+    if (isLatestTal) {
+      state.talents = [...parsedSlotTalents];
+      window._savedTalentsBackup = null;
+    }
+    logs.push(`🧬 已同步天賦配置（${parsedSlotTalents.filter(x => x !== 'none').map(id => TALENT_MAP[id]?.name || id).join(' ＋ ') || '無裝備'}${isLatestTal ? '' : '｜歷史錨點'}）`);
     updated++;
   }
 
@@ -3323,6 +3347,33 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
         }
       } else {
         logs.push(`🛡️ 偵測到較舊紀錄（${latest.blockTotalPP.toFixed(2)} pp < 目前 ${prevTotalPP.toFixed(2)} pp），已保護目前 GP (${state.gp}) 不倒退`);
+      }
+    }
+  }
+
+  // Infer active Mod-signature talents from play results (e.g. DT val -2.0 -> overclock, HR val -2.0 -> surgeon)
+  // Only applies to newest-timeline plays and fills open/unconfirmed slots without overwriting an explicit !修練/!天賦 panel!
+  if (parsedPlays.length) {
+    const latestPlay = parsedPlays[parsedPlays.length - 1];
+    const tSnaps = (state.panelSnapshots || []).filter(s => s.kind === 'talents');
+    const newestTalTime = tSnaps.length ? tSnaps[tSnaps.length - 1].time : 0;
+    const playIsAfterPanels = msgTime === 0 || msgTime >= newestTalTime;
+    if (playIsAfterPanels && latestPlay.sun > 0 && latestPlay.val > 0) {
+      const baseValNoTal = 10.8 * latestPlay.sun - 8.65 + (latestPlay.mod.includes('HR') ? 3.5 : 0);
+      const valDrop = baseValNoTal - latestPlay.val;
+      let inferredTal = null;
+      if ((latestPlay.mod.includes('DT') || latestPlay.mod.includes('NC')) && !latestPlay.mod.includes('HR') && valDrop >= 1.5 && valDrop <= 2.6) {
+        inferredTal = 'overclock';
+      } else if (latestPlay.mod.includes('HR') && !latestPlay.mod.includes('DT') && valDrop >= 1.5 && valDrop <= 2.6) {
+        inferredTal = 'surgeon';
+      }
+      if (inferredTal && !state.talents.includes(inferredTal)) {
+        const emptyIdx = state.talents.findIndex(x => !x || x === 'none');
+        if (emptyIdx >= 0) {
+          state.talents[emptyIdx] = inferredTal;
+          logs.push(`🧬 由遊玩結算估值自動偵測生效天賦 → <b>${TALENT_MAP[inferredTal]?.name || inferredTal}</b>`);
+          updated++;
+        }
       }
     }
   }
