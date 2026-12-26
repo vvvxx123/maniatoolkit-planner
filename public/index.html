@@ -1030,7 +1030,7 @@ function getDefaultState() {
 }
 
 const STORAGE_KEY = 'maniatoolkit_dashboard_pages_v1';
-const MODEL_VER = 14;
+const MODEL_VER = 15;
 let state = loadState();
 function isStatsAnchored(st = state) {
   if (!st || !st.stats) return false;
@@ -1082,6 +1082,7 @@ function reanchorHistoryFromTimeline() {
     for (let i = periphSnaps.length - 1; i >= 0; i--) {
       if (periphSnaps[i].time <= h.msgTime) { pSnap = periphSnaps[i]; break; }
     }
+    if (!pSnap && periphSnaps.length) pSnap = periphSnaps[0];
     let drifted = false;
     const advLvM = h.advice && h.advice.match(/Lv\.(\d+)/i);
     const advAxis = h.advice ? mapSkillName(h.advice) : null;
@@ -1096,9 +1097,19 @@ function reanchorHistoryFromTimeline() {
       h.snapRawA320 = null;
       continue;
     }
-    const wasPending = !!h.pendingAnchor || !!h.calibSkip;
     const useStats = { ...sSnap.stats };
     const usePeriphs = pSnap ? { ...pSnap.periphs } : { ...state.periphs };
+    const statVals = Object.values(useStats).map(Number);
+    const avgStat = statVals.length ? statVals.reduce((a, b) => a + b, 0) / statVals.length : 30;
+    const totStars = Object.values(usePeriphs).reduce((a, b) => a + (Number(b) || 0), 0);
+    if (avgStat >= 45 && totStars === 0) {
+      // Missing !裝備 panel for a mid/high-level player -> pause calibration until equipment is known
+      h.pendingAnchor = true;
+      h.calibSkip = true;
+      h.snapRawA320 = null;
+      continue;
+    }
+    const wasPending = !!h.pendingAnchor || !!h.calibSkip;
     const useTalents = Array.isArray(sSnap.talents) ? [...sSnap.talents] : [...state.talents];
     const origS = state.stats, origP = state.periphs, origT = state.talents;
     state.stats = useStats; state.periphs = usePeriphs; state.talents = useTalents;
@@ -1124,8 +1135,17 @@ function reanchorHistoryFromTimeline() {
 // Uses the historical snapStats/snapPeriphs/snapTalents captured at play time when available so old plays never use upgraded stats!
 function ensureHistorySnapshots() {
   if (!state || !Array.isArray(state.history)) return;
+  const curTotStars = Object.values(state.periphs || {}).reduce((a, b) => a + (Number(b) || 0), 0);
   for (const h of state.history) {
     if (h.calibSkip) continue;
+    // Repair legacy pre-equip 0★ snapshots once real equipment is known!
+    if (h.snapPeriphs && curTotStars > 0) {
+      const sTot = Object.values(h.snapPeriphs).reduce((a, b) => a + (Number(b) || 0), 0);
+      if (sTot === 0) {
+        h.snapPeriphs = { ...state.periphs };
+        h.snapVer = 0;
+      }
+    }
     if ((h.snapRawA320 == null || h.snapVer !== MODEL_VER) && h.sun) {
       const origS = state.stats, origP = state.periphs, origT = state.talents;
       if (h.snapStats) state.stats = h.snapStats;
@@ -1685,6 +1705,8 @@ function getCalibProfile() {
   withTalents(null, () => {
     for (const h of state.history) {
       if (h.calibSkip) continue;
+      const mUp = String(h.mod || '').toUpperCase();
+      if (mUp.includes('EZ') || mUp.includes('NF')) continue;
       const realA = getHistoryMeanA320(h);
       if (!realA || realA < 0.85) continue;
       const ctx = getCalibContextKey(h.mod, h.ln ?? 50);
@@ -1692,12 +1714,14 @@ function getCalibProfile() {
         ? h.snapRawA320
         : rawPredictA320({ sun: h.sun, mod: h.mod, lenSec: h.lenSec || 300, ln: h.ln ?? 50, core: h.core || ['CRD', 'REL'] }).a320;
       const diff = realA - refRaw;
+      // Reject extreme single-play outliers (>4.5%) caused by uncalibrated/non-standard charts or missing equip
+      if (Math.abs(diff) > 0.045) continue;
       const wRun = Math.min(5, Math.max(1, Number(h.runs) || 1));
       buckets[ctx].push({ d: diff, w: wRun });
       if (ctx !== 'HR') buckets.GLOBAL.push({ d: diff, w: wRun });
     }
   });
-  const clamp = v => Math.max(-0.035, Math.min(0.035, v));
+  const clamp = v => Math.max(-0.016, Math.min(0.016, v));
   const avg = arr => {
     if (!arr.length) return 0;
     let sw = 0, s = 0;
@@ -1708,7 +1732,7 @@ function getCalibProfile() {
   const shrink = (arr, prior) => {
     if (!arr.length) return prior;
     const effN = arr.reduce((acc, x) => acc + x.w, 0);
-    const w = effN / (effN + 2.5);
+    const w = effN / (effN + 5.0);
     return clamp(w * avg(arr) + (1 - w) * prior);
   };
   _calibProfileCache = {
@@ -2052,7 +2076,9 @@ function predictDan(d, isHighRoll = false, statOverride = null, periphOverride =
   const gap = val - effPower + lenPen + odPen;
   const over = Math.min(16.0, Math.max(0, gap - 1.0));
   const tail = Math.max(0, gap - 17.0);
-  let a320 = 0.957 - 0.0038 * gap - 0.00021 * over * over - 0.0027 * tail;
+  // Apply dampened personal calibration BEFORE accCeil so Dan predictions can never blow past ACC ceiling!
+  const calibAdj = 0.5 * getCalibOffset(d.isLN ? 'LN' : 'RICE');
+  let a320 = 0.957 - 0.0038 * gap - 0.00021 * over * over - 0.0027 * tail + calibAdj;
   const accCeil = Math.min(0.994, 0.978 + (eff.ACC - 63) * 0.00055 + (hasTalent('v2judge') && d.isLN ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
   if (a320 > accCeil - 0.015) {
     a320 = accCeil - 0.015 * Math.exp(-(a320 - (accCeil - 0.015)) / 0.015);
@@ -2070,7 +2096,7 @@ function predictDan(d, isHighRoll = false, statOverride = null, periphOverride =
   if (hasTalent('feather') && d.isLN) a320 += 0.0030;
   if (hasTalent('lnwall') && d.isLN) a320 += 0.0032;
   const rollBoost = isHighRoll ? (hasTalent('hunter') ? 0.014 : 0.010) : 0;
-  a320 = Math.max(0.60, Math.min(0.996, a320 + getCalibOffset(d.isLN ? 'LN' : 'RICE') + rollBoost));
+  a320 = Math.max(0.60, Math.min(0.996, a320 + rollBoost));
   const acc = Math.min(99.95, (a320 + (d.isLN ? 0.0122 : 0.0145)) * 100);
   return { acc, a320, val, effPower, gap, weights: w };
 }
