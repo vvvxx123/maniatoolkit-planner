@@ -1486,7 +1486,7 @@ function getEffectiveStats(ctx = { isV2:true, isDT:false, isHR:false, lenSec:240
     if (ctx.lenSec <= 120 && hasTalent('shortburst')) tb += 4.5;
     if (ctx.lnPct >= 35 && hasTalent('lnblood') && (k === 'CRD' || k === 'REL')) tb += 2.5;
     if (ctx.lnPct <= 15 && hasTalent('fastkey') && (k === 'SPD' || k === 'JACK')) tb += 2.5;
-    if (ctx.lenSec >= 240 && hasTalent('readstam') && (k === 'TECH' || k === 'STA')) tb += 2.5;
+    if ((ctx.lenSec >= 240 || ctx.isTech) && hasTalent('readstam') && (k === 'TECH' || k === 'STA')) tb += 2.5;
     withTalent[k] = withPeriph[k] + tb;
   }
   return { base, withPeriph, withTalent };
@@ -1500,11 +1500,11 @@ function rawPredictA320(mapObj, opts = {}) {
   const lenSec = mapObj.lenSec != null ? mapObj.lenSec : parseLenSec(mapObj.len);
   const lnPct = mapObj.ln != null ? mapObj.ln : 50;
   const core = mapObj.core && mapObj.core.length >= 2 ? mapObj.core : ['CRD', 'REL'];
-  const eff = getEffectiveStats({ isV2, isDT, isHR, lenSec, lnPct }).withTalent;
+  const eff = getEffectiveStats({ isV2, isDT, isHR, lenSec, lnPct, isTech: core.includes('TECH') }).withTalent;
 
   const cAvg = (eff[core[0]] + eff[core[1]]) / 2.0;
   const lnRelW = (lnPct >= 25 && !core.includes('REL')) ? 0.06 : 0.0;
-  let effPower = (0.45 - lnRelW) * cAvg + lnRelW * eff.REL + 0.17 * eff.TECH + 0.11 * eff.STA + 0.10 * eff.ACC + 0.09 * eff.FOC + 0.08 * eff.CON;
+  let effPower = (0.48 - lnRelW) * cAvg + lnRelW * eff.REL + 0.16 * eff.TECH + 0.11 * eff.STA + 0.09 * eff.ACC + 0.08 * eff.FOC + 0.08 * eff.CON;
   // Shortboard mitigation from Hexagon talent
   const minCore = Math.min(eff[core[0]], eff[core[1]], eff.TECH, eff.FOC + 8);
   const shortboardGap = Math.max(0, cAvg - minCore);
@@ -1522,10 +1522,10 @@ function rawPredictA320(mapObj, opts = {}) {
   const val = calcVal(mapObj.sun, mod);
   const gap = val - effPower + lenAdj;
   const over = Math.max(0, gap - 1.0);
-  let a320 = 0.963 - 0.0038 * gap - 0.00026 * over * over;
+  let a320 = 0.967 - 0.0038 * gap - 0.00026 * over * over;
 
-  // Soft ceiling based on ACC (prevents unrealistic 99.5% at Lv.60 ACC)
-  const accCeil = Math.min(0.996, 0.978 + (eff.ACC - 63) * 0.00075 + (hasTalent('v2judge') && isV2 ? 0.003 : 0) + (hasTalent('accocd') ? 0.0025 : 0));
+  // Soft ceiling based on ACC (cross-player calibrated on ACC 51..60: ~98.4% at ACC 51, ~98.8% at ACC 60)
+  const accCeil = Math.min(0.996, 0.988 + (eff.ACC - 63) * 0.00055 + (hasTalent('v2judge') && isV2 ? 0.003 : 0) + (hasTalent('accocd') ? 0.0025 : 0));
   if (a320 > accCeil - 0.015) {
     a320 = accCeil - 0.015 * Math.exp(-(a320 - (accCeil - 0.015)) / 0.015);
   }
