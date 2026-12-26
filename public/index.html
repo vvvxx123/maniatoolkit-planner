@@ -1066,13 +1066,31 @@ function getDefaultState() {
 const STORAGE_KEY = 'maniatoolkit_dashboard_pages_v1';
 const MODEL_VER = 14;
 let state = loadState();
-// Stamp baseline raw prediction on legacy/stale history entries whenever MODEL_VER bumps so old formula snapshots never bias new predictions
+function isStatsAnchored(st = state) {
+  if (!st || !st.stats) return false;
+  if (st.statsAnchored === true) return true;
+  if (st.statsAnchored === false) return false;
+  // Backward-compatible detection for existing local saves created before statsAnchored flag existed
+  return Object.values(st.stats).filter(v => Number(v) !== 30).length >= 5;
+}
+
+// Stamp baseline raw prediction on legacy/stale history entries whenever MODEL_VER bumps
+// Uses the historical snapStats/snapPeriphs/snapTalents captured at play time when available so old plays never use upgraded stats!
 function ensureHistorySnapshots() {
   if (!state || !Array.isArray(state.history)) return;
   for (const h of state.history) {
+    if (h.calibSkip) continue;
     if ((h.snapRawA320 == null || h.snapVer !== MODEL_VER) && h.sun) {
-      h.snapRawA320 = rawPredictA320({ sun: h.sun, mod: h.mod, lenSec: h.lenSec || 300, ln: h.ln ?? 50, core: h.core || ['CRD', 'REL'] }).a320;
-      h.snapVer = MODEL_VER;
+      const origS = state.stats, origP = state.periphs, origT = state.talents;
+      if (h.snapStats) state.stats = h.snapStats;
+      if (h.snapPeriphs) state.periphs = h.snapPeriphs;
+      if (Array.isArray(h.snapTalents)) state.talents = h.snapTalents;
+      try {
+        h.snapRawA320 = rawPredictA320({ sun: h.sun, mod: h.mod, lenSec: h.lenSec || 300, ln: h.ln ?? 50, core: h.core || ['CRD', 'REL'] }).a320;
+        h.snapVer = MODEL_VER;
+      } finally {
+        state.stats = origS; state.periphs = origP; state.talents = origT;
+      }
     }
   }
 }
@@ -1617,6 +1635,7 @@ function getCalibProfile() {
   const buckets = { GLOBAL: [], LN: [], RICE: [], DT: [], HR: [] };
   withTalents(null, () => {
     for (const h of state.history) {
+      if (h.calibSkip) continue;
       const realA = getHistoryMeanA320(h);
       if (!realA || realA < 0.85) continue;
       const ctx = getCalibContextKey(h.mod, h.ln ?? 50);
@@ -1685,7 +1704,7 @@ function getMapEmpiricalProfile(mapObj) {
     if (meanA != null) {
       totalRuns += n;
       wMeanA += meanA * n;
-      if (h.snapRawA320 != null) {
+      if (!h.calibSkip && h.snapRawA320 != null) {
         wBiasSum += (meanA - h.snapRawA320) * n;
         wBiasCnt += n;
       }
@@ -2835,12 +2854,15 @@ function renderCalibSummary() {
   const el = document.getElementById('calib-summary');
   if (!el) return;
   const prof = getCalibProfile();
+  const skipCnt = state.history.filter(h => h.calibSkip).length;
+  const anchored = isStatsAnchored();
   const fmt = (v, n) => `<b>${v >= 0 ? '+' : ''}${(v * 100).toFixed(2)}%</b> <span style="color:var(--muted);">(${n}筆)</span>`;
   document.getElementById('chk-autocalib').checked = !!state.autoCalib;
   el.innerHTML = `
-    已載入實戰樣本：<b>${state.history.length} 筆</b> ｜ <b>分情境自動校準（不因切換天賦歪掉）</b>：<br>
+    ${!anchored ? `<div class="note warn" style="margin-bottom:8px;">⚠️ <b>尚未收錄此玩家的 <code>!修練</code> 面板</b>：目前所有成績僅完整保留於 BP 榜與紀錄，已自動暫停誤差校準（在頻道打一次 <code>!修練</code> 與 <code>!裝備</code> 即可自動錨定真實能力並啟用預測）。</div>` : ''}
+    已載入實戰樣本：<b>${state.history.length} 筆</b>${skipCnt > 0 ? ` <span style="color:var(--gold);">（其中 ${skipCnt} 筆因當下能力未知／已升級漂移，僅保留 PB 不參與偏移校準）</span>` : ''} ｜ <b>分情境自動校準（不因切換天賦歪掉）</b>：<br>
     全域 ${fmt(prof.GLOBAL, prof.counts.GLOBAL)} ｜ LN ${fmt(prof.LN, prof.counts.LN)} ｜ 純Rice ${fmt(prof.RICE, prof.counts.RICE)} ｜ DT ${fmt(prof.DT, prof.counts.DT)} ｜ HR ${fmt(prof.HR, prof.counts.HR)}<br>
-    <span style="color:var(--muted);">每筆實測都會記住當時能力與天賦的快照殘差，並依情境（LN / Rice / DT / HR）各別微調；就算別人的天賦組合與你完全不同，貼進 3～5 場實測就會自動對齊個人體感！</span>
+    <span style="color:var(--muted);">每筆具能力錨點的實測皆會封存「當時能力／裝備／天賦快照」；即使日後升級或歷史回溯，也不會拿錯的能力去污染預測公式。</span>
   `;
 }
 
@@ -2887,6 +2909,7 @@ function parseDiscordText(raw, forceOverwrite = false) {
     }
   }
   if (statHits >= 3) {
+    state.statsAnchored = true;
     logs.push(`✅ 已同步修練面板 <b>${statHits} 項能力等級</b>${forceOverwrite ? '（強制覆蓋）' : '（自動取較高值）'}！`);
     updated++;
   }
@@ -3197,18 +3220,42 @@ function parseDiscordText(raw, forceOverwrite = false) {
       continue;
     }
 
+    // Detect per-play stat hint ("建議補強：Release（放鍵／LN）（Lv.60）") to guard calibration against unknown/drifted stats!
+    let calibSkip = !isStatsAnchored();
+    const advLvM = item.advice && item.advice.match(/Lv\.(\d+)/i);
+    const advAxis = item.advice ? mapSkillName(item.advice) : null;
+    if (advAxis && advLvM) {
+      const advLv = parseInt(advLvM[1], 10);
+      if (advLv >= 1 && advLv <= 100) {
+        const curLv = Number(state.stats[advAxis]) || 30;
+        if (!calibSkip && Math.abs(advLv - curLv) >= 2) {
+          // Player upgraded (or this is an older score) since last !修練 panel -> skip calibration so offset stays clean
+          calibSkip = true;
+        }
+        if (isStatsAnchored() && advLv > curLv) {
+          state.stats[advAxis] = advLv;
+        }
+      }
+    }
+
     const looksRice = Array.isArray(item.core) && item.core.length > 0 && !item.core.includes('CRD') && !item.core.includes('REL');
     const estLenSec = item.notes > 300 ? Math.max(60, Math.min(900, Math.round(item.notes / 22))) : 240;
     const itemLenSec = existing ? parseLenSec(existing.len) : estLenSec;
     const itemLn = existing && existing.ln != null ? existing.ln : (looksRice ? 5 : 50);
-    const snapRaw = rawPredictA320({ sun: item.sun, mod: item.mod, lenSec: itemLenSec, ln: itemLn, core: item.core }).a320;
+    const snapRaw = calibSkip ? null : rawPredictA320({ sun: item.sun, mod: item.mod, lenSec: itemLenSec, ln: itemLn, core: item.core }).a320;
     state.history.unshift({
       bid: item.bid, title: item.title, mod: item.mod, off: item.off, sun: item.sun, val: item.val,
       ranked: item.ranked, status: item.status,
       acc: item.acc, avgAcc: item.avgAcc, ma: item.ma, ur: item.ur,
       pp: item.pp, avgPP: item.avgPP, runs: item.runs, ppSeq: item.ppSeq,
       counts: item.counts, core: item.core, advice: item.advice,
-      lenSec: itemLenSec, ln: itemLn, snapRawA320: snapRaw, snapVer: MODEL_VER
+      lenSec: itemLenSec, ln: itemLn,
+      calibSkip,
+      snapRawA320: snapRaw,
+      snapVer: calibSkip ? null : MODEL_VER,
+      snapStats: calibSkip ? null : { ...state.stats },
+      snapPeriphs: calibSkip ? null : { ...state.periphs },
+      snapTalents: calibSkip ? null : [...state.talents]
     });
 
     if (!item.ranked) {
