@@ -227,27 +227,31 @@ async function resolveAlias(db, rawId, aliasMap = null) {
 async function mergePlayerAlias(db, rawAlias, rawTarget, now) {
   const fromId = normalizePlayerId(rawAlias);
   const toId = normalizePlayerId(rawTarget);
-  if (!fromId || !toId || fromId === toId || fromId.toLowerCase() === toId.toLowerCase()) return false;
-  // Record alias mapping and repoint any chained aliases
+  if (!fromId || !toId || fromId.toLowerCase() === toId.toLowerCase()) return false;
+  // Record alias mapping (both exact and lowercase) and repoint any chained aliases
   await db.batch([
     db.prepare('INSERT INTO player_aliases (alias, target_id, updated_at) VALUES (?, ?, ?) ON CONFLICT(alias) DO UPDATE SET target_id = excluded.target_id, updated_at = excluded.updated_at')
       .bind(fromId, toId, now),
-    db.prepare('UPDATE player_aliases SET target_id = ?, updated_at = ? WHERE target_id = ?')
+    db.prepare('UPDATE player_aliases SET target_id = ?, updated_at = ? WHERE lower(target_id) = lower(?)')
       .bind(toId, now, fromId)
   ]);
-  // If a stray player row exists under fromId, move all queued messages -> toId and remove the duplicate player row
-  const stray = await db.prepare('SELECT id, total_pp, ranked_count, ach_done, updated_at FROM players WHERE id = ?').bind(fromId).first();
-  if (stray) {
+  // Find ALL case-variant stray player rows matching fromId (case-insensitive)
+  const strays = await db.prepare(
+    'SELECT id, total_pp, ranked_count, ach_done, updated_at FROM players WHERE lower(id) = lower(?) AND id != ?'
+  ).bind(fromId, toId).all();
+  const rows = strays?.results || [];
+  if (!rows.length) return false;
+
+  for (const stray of rows) {
     await db.batch([
       db.prepare('INSERT OR IGNORE INTO players (id, display_name, pin_hash, pin_salt, state_json, total_pp, ranked_count, ach_done, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
         .bind(toId, toId, 'OPEN', 'OPEN', '{}', Number(stray.total_pp || 0), Number(stray.ranked_count || 0), Number(stray.ach_done || 0), Number(stray.updated_at || now)),
-      db.prepare('UPDATE OR IGNORE ingest_queue SET player_id = ? WHERE player_id = ?').bind(toId, fromId),
-      db.prepare('DELETE FROM ingest_queue WHERE player_id = ?').bind(fromId),
-      db.prepare('DELETE FROM players WHERE id = ?').bind(fromId)
+      db.prepare('UPDATE OR IGNORE ingest_queue SET player_id = ? WHERE player_id = ?').bind(toId, stray.id),
+      db.prepare('DELETE FROM ingest_queue WHERE player_id = ?').bind(stray.id),
+      db.prepare('DELETE FROM players WHERE id = ?').bind(stray.id)
     ]);
-    return true;
   }
-  return false;
+  return true;
 }
 
 async function handleGetPlayer(request, env, rawId) {
