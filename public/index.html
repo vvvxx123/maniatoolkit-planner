@@ -250,7 +250,7 @@
     <button class="tab-btn active" data-tab="profile">📊 面板＆外設＆天賦</button>
     <button class="tab-btn" data-tab="maps">🗺️ 4K 高 Δ 圖庫 (<span id="map-count">0</span>)</button>
     <button class="tab-btn" data-tab="import">📥 貼上 DC 結算（實時更新）</button>
-    <button class="tab-btn" data-tab="dan">🏆 段位模擬＆實測紀錄＆備份</button>
+    <button class="tab-btn" data-tab="dan">🏆 段位模擬＆BP＆備份</button>
     <button class="tab-btn" data-tab="ach">🏅 成就攻略 (<span id="ach-count">0/73</span>)</button>
     <button class="tab-btn" data-tab="quiz">🔤 開字母猜歌＆4K/7K 搜尋</button>
   </div>
@@ -456,6 +456,7 @@
             ⬆️ 匯入 JSON 備份
             <input type="file" id="file-import-json" accept=".json" style="display:none;" />
           </label>
+          <button class="btn sec" id="btn-dedupe">🧹 清理重複資料</button>
           <button class="btn danger" id="btn-reset-all">↺ 重置為空白初始檔</button>
         </div>
       </div>
@@ -467,32 +468,6 @@
         <span id="bp-meta" style="font-size:12px;color:var(--muted);"></span>
       </h2>
       <div id="bp-list" class="bp-grid"></div>
-    </div>
-
-    <div class="card">
-      <h2>
-        <span>📜 實戰遊玩＆公式驗算紀錄 (<span id="hist-count">0</span> 筆)</span>
-        <button class="btn sm sec" id="btn-dedupe">🧹 立即清理重複紀錄</button>
-      </h2>
-      <div class="tbl-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>曲名</th>
-              <th>Mod</th>
-              <th>Official / SunnySR</th>
-              <th>估值</th>
-              <th>顯示 Acc / a320</th>
-              <th>MA / UR</th>
-              <th>實際 PP</th>
-              <th>公式驗算 PP</th>
-              <th>瓶頸提示</th>
-              <th>刪</th>
-            </tr>
-          </thead>
-          <tbody id="hist-tbody"></tbody>
-        </table>
-      </div>
     </div>
   </div>
 
@@ -2485,7 +2460,6 @@ function renderHeader() {
   const calib = getCalibOffset() * 100;
   document.getElementById('hdr-calib').textContent = `${calib >= 0 ? '+' : ''}${calib.toFixed(2)}%`;
   document.getElementById('map-count').textContent = state.maps.length;
-  document.getElementById('hist-count').textContent = state.history.length;
   const achBadgeEl = document.getElementById('ach-count');
   if (achBadgeEl) achBadgeEl.textContent = `${state.achDone || 0}/${state.achTotal || 73}`;
   const subParts = [];
@@ -2900,32 +2874,6 @@ function renderDanAndHistory() {
         </div>
         <b style="color:var(--cyan);white-space:nowrap;">${b.pp.toFixed(1)}</b>
       </div>
-    `;
-  }).join('');
-
-  // History table
-  const tbody = document.getElementById('hist-tbody');
-  tbody.innerHTML = state.history.map((h, i) => {
-    const a320 = h.counts ? calcA320FromCounts(h.counts) : null;
-    const notes = h.counts ? h.counts.reduce((a, b) => a + b, 0) : 3000;
-    const calcPP = a320 != null ? calcExactPP(h.off, a320, notes, h.mod.includes('HR')) : null;
-    const err = calcPP != null ? (calcPP - h.pp) : null;
-    const hUrl = getBeatmapUrl(h.bid, h.title);
-    const hIsSearch = !isValidNumericBid(h.bid);
-    const statusTag = h.ranked === false ? ` <span class="badge b-warn" style="font-size:10px;padding:1px 6px;">${h.status || '不計分'}</span>` : '';
-    return `
-      <tr>
-        <td><a href="${hUrl}" target="_blank">${h.title}</a>${hIsSearch ? ' <span style="font-size:11px;color:var(--gold);">(搜尋)</span>' : ''}${statusTag}</td>
-        <td><span class="badge b-mod">+${h.mod}</span></td>
-        <td class="num">${h.off.toFixed(2)}★ / ${h.sun.toFixed(2)}★</td>
-        <td class="num">${h.val.toFixed(1)}</td>
-        <td class="num">${h.acc.toFixed(2)}%${h.runs > 1 && h.avgAcc != null ? `<div style="color:var(--muted);font-size:11px;">${h.runs}場 均${h.avgAcc.toFixed(2)}%</div>` : (a320 ? ` <span style="color:var(--muted);font-size:11px;">(${(a320*100).toFixed(2)}%)</span>` : '')}</td>
-        <td class="num">${h.ma || '—'} / ${h.ur || '—'}</td>
-        <td class="num"><b>${h.pp.toFixed(2)}</b>${h.runs > 1 && h.avgPP != null ? `<div style="color:var(--muted);font-size:11px;">均 ${h.avgPP.toFixed(1)}</div>` : ''}</td>
-        <td class="num">${calcPP != null ? `${calcPP.toFixed(2)} <span style="color:var(--green);font-size:11px;">(${err>=0?'+':''}${err.toFixed(2)})</span>` : '—'}</td>
-        <td style="font-size:12px;color:var(--muted);">${h.advice || '—'}</td>
-        <td><button class="btn sm danger" data-delhist="${i}">✕</button></td>
-      </tr>
     `;
   }).join('');
 
@@ -3662,16 +3610,6 @@ document.getElementById('dan-box').addEventListener('change', e => {
   }
   renderAll();
   showToast(checked ? `已標記 ${target.name}（含以下段位）為已通關！` : `已取消 ${target.name} 的通關標記`);
-});
-
-// History delete
-document.getElementById('hist-tbody').addEventListener('click', e => {
-  const del = e.target.dataset.delhist;
-  if (del != null) {
-    state.history.splice(parseInt(del, 10), 1);
-    renderAll();
-    showToast('已刪除該筆紀錄');
-  }
 });
 
 // Export / Import / Reset
