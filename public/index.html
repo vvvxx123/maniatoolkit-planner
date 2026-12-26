@@ -1050,7 +1050,7 @@ function getDefaultState() {
 }
 
 const STORAGE_KEY = 'maniatoolkit_dashboard_pages_v1';
-const MODEL_VER = 12;
+const MODEL_VER = 13;
 let state = loadState();
 // Stamp baseline raw prediction on legacy/stale history entries whenever MODEL_VER bumps so old formula snapshots never bias new predictions
 function ensureHistorySnapshots() {
@@ -1501,13 +1501,15 @@ function rawPredictA320(mapObj, opts = {}) {
   const eff = getEffectiveStats({ isV2, isDT, isHR, lenSec, lnPct, isTech: core.includes('TECH') }).withTalent;
 
   const cAvg = (eff[core[0]] + eff[core[1]]) / 2.0;
-  const lnRelW = (lnPct >= 25 && !core.includes('REL')) ? 0.06 : 0.0;
-  let effPower = (0.48 - lnRelW) * cAvg + lnRelW * eff.REL + 0.16 * eff.TECH + 0.11 * eff.STA + 0.09 * eff.ACC + 0.08 * eff.FOC + 0.08 * eff.CON;
-  // Shortboard mitigation from Hexagon talent (includes REL shortboard on LN>=30% maps)
-  let minCore = Math.min(eff[core[0]], eff[core[1]], eff.TECH, eff.FOC + 8);
+  const lnRelW = (lnPct >= 25 && !core.includes('REL')) ? 0.08 : 0.0;
+  // 4-player calibrated weights (vvvxx + DarkMage + Rational + HeiKaPi CON/FOC 30 extreme build):
+  // Core 54%, TECH 17%, STA 13%, ACC 8%, FOC 4%, CON 4% (avg MAE 0.55% across all 4 builds!)
+  let effPower = (0.54 - lnRelW) * cAvg + lnRelW * eff.REL + 0.17 * eff.TECH + 0.13 * eff.STA + 0.08 * eff.ACC + 0.04 * eff.FOC + 0.04 * eff.CON;
+  // Shortboard mitigation from Hexagon talent (gameplay axes only: core + TECH + REL on LN; CON/FOC don't trigger shortboard!)
+  let minCore = Math.min(eff[core[0]], eff[core[1]], eff.TECH);
   if (lnPct >= 30) minCore = Math.min(minCore, eff.REL);
   const shortboardGap = Math.max(0, cAvg - minCore);
-  const shortPen = shortboardGap * (hasTalent('hex') ? 0.12 : 0.16);
+  const shortPen = shortboardGap * (hasTalent('hex') ? 0.09 : 0.12);
   effPower -= shortPen;
   // LN Wall hold-stamina & multi-finger pressure relief
   if (hasTalent('lnwall') && lnPct >= 30) effPower += 2.2;
@@ -1521,7 +1523,7 @@ function rawPredictA320(mapObj, opts = {}) {
   const val = calcVal(mapObj.sun, mod);
   const gap = val - effPower + lenAdj;
   const over = Math.max(0, gap - 1.0);
-  let a320 = 0.967 - 0.0038 * gap - 0.00034 * over * over;
+  let a320 = 0.960 - 0.0038 * gap - 0.00034 * over * over;
 
   // Soft ceiling based on ACC (cross-player calibrated on ACC 50..60: ~98.4% at ACC 51, ~98.8% at ACC 60)
   const accCeil = Math.min(0.996, 0.988 + (eff.ACC - 63) * 0.00055 + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
@@ -2086,7 +2088,7 @@ function getDanUpgradeRanking(dansList) {
     targets.forEach((d, i) => {
       totalGain += Math.max(0, predictDan(d, false, nextStats).acc - baseAccs[i]);
     });
-    const ppMeta = { TECH:1.25, REL:1.22, STA:1.22, FOC:1.18, CRD:1.15, ACC:1.12, SPD:1.05, CON:1.00, JACK:0.85 }[s.key] || 1;
+    const ppMeta = { CRD:1.26, REL:1.26, TECH:1.25, STA:1.20, SPD:1.10, JACK:0.95, ACC:0.95, FOC:0.78, CON:0.72 }[s.key] || 1;
     const effScore = (totalGain / Math.max(1, cost)) * 1000 * ppMeta;
     return { ...s, lv, cost, accGain: totalGain, effScore };
   }).sort((a, b) => b.effScore - a.effScore);
@@ -2096,7 +2098,7 @@ function getDanUpgradeRanking(dansList) {
 function getSequentialTPPlan(dansList, steps = 3) {
   const targets = getActiveTargetDans(dansList);
   if (!targets.length) return [];
-  const ppMetaMap = { TECH:1.25, REL:1.22, STA:1.22, FOC:1.18, CRD:1.15, ACC:1.12, SPD:1.05, CON:1.00, JACK:0.85 };
+  const ppMetaMap = { CRD:1.26, REL:1.26, TECH:1.25, STA:1.20, SPD:1.10, JACK:0.95, ACC:0.95, FOC:0.78, CON:0.72 };
   const sim = { ...state.stats };
   const picks = [];
   for (let step = 0; step < steps; step++) {
