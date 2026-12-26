@@ -627,8 +627,8 @@ const STATS = [
   { key:'FOC',  zh:'專注度', en:'Concentration', periph:'🔇 隔音環境', desc:'降低失誤後的連崩（連 Miss）風險與長圖疲勞' }
 ];
 const STAT_MAP = Object.fromEntries(STATS.map(s => [s.key, s]));
-// Peripheral power bonus by star (0..4); 4★ confirmed +7.0 in shop tooltip
-const PERIPH_BONUS = [0, 1.5, 3.0, 4.8, 7.0];
+// Peripheral power bonus by star (0..4): confirmed 1★ +1.0, 2★ +2.5, 3★ +4.5, 4★ +7.0
+const PERIPH_BONUS = [0, 1.0, 2.5, 4.5, 7.0];
 const PERIPH_COST  = [0, 100, 200, 350, 750];
 
 const TALENTS = [
