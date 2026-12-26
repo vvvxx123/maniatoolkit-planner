@@ -332,9 +332,6 @@
           <label class="checkbox-pill" style="font-size:12px;">
             <input type="checkbox" id="chk-10pull" /> 顯示 10 連上限估值
           </label>
-          <label class="checkbox-pill" style="font-size:12px;" title="開啟後改用 SunnySR 計算預估 PP，複製指令也會自動附帶 spp">
-            <input type="checkbox" id="chk-spp" /> ☀️ SPP（用 SunnySR 算 PP）
-          </label>
           <button class="btn sm" id="btn-fetch-mf" title="一鍵透過雲端代理抓取最新 ManiaFarmer Ranked 4K 高 Δ 譜面">🔄 一鍵抓最新圖</button>
         </span>
       </h2>
@@ -1075,7 +1072,6 @@ function canonMod(mod) {
   if (s.includes('FL')) out += 'FL';
   if (s.includes('EZ')) out += 'EZ';
   if (s.includes('V2')) out += 'V2';
-  if (s.includes('SPP')) out += 'SPP';
   return out || 'NM';
 }
 
@@ -1556,14 +1552,12 @@ function rawPredictA320(mapObj, opts = {}) {
 function getHistoryMeanA320(h) {
   const mUp = String(h.mod || '').toUpperCase();
   const isHR = mUp.includes('HR');
-  const isSPP = mUp.includes('SPP');
-  const ppSR = (isSPP && h.sun) ? h.sun : h.off;
   const notes = h.counts ? h.counts.reduce((a, b) => a + b, 0) : (h.notes || 3000);
   if (h.runs > 1 && h.avgPP > 0) {
-    const inv = invertPPToA320(h.avgPP, ppSR, notes, isHR);
+    const inv = invertPPToA320(h.avgPP, h.off, notes, isHR);
     if (inv != null) return inv;
   }
-  const bestA = h.counts ? calcA320FromCounts(h.counts) : invertPPToA320(h.pp, ppSR, notes, isHR);
+  const bestA = h.counts ? calcA320FromCounts(h.counts) : invertPPToA320(h.pp, h.off, notes, isHR);
   if (bestA == null) return null;
   if (h.runs > 1 && h.avgAcc != null && h.acc != null && h.acc > h.avgAcc) {
     return Math.max(0.55, bestA - (h.acc - h.avgAcc) / 100.0);
@@ -1669,9 +1663,8 @@ function getMapEmpiricalProfile(mapObj) {
     if (h.pp != null && h.pp > bestPP) bestPP = h.pp;
 
     if (Array.isArray(h.ppSeq) && h.ppSeq.length >= 2) {
-      const ppSR = targetMod.includes('SPP') ? (h.sun || mapObj.sun) : (h.off || mapObj.off);
       for (const pVal of h.ppSeq) {
-        const a = invertPPToA320(pVal, ppSR, notes, isHR);
+        const a = invertPPToA320(pVal, h.off || mapObj.off, notes, isHR);
         if (a != null) allA320Samples.push(a);
       }
     } else if (n >= 2 && h.acc != null && h.avgAcc != null && h.acc > h.avgAcc) {
@@ -1804,7 +1797,7 @@ function estimateURandMA(mapObj, a320, gap) {
   return { ur, ma, urFloor };
 }
 
-function predictMap(mapObj, isTenPull = false, useSPP = false) {
+function predictMap(mapObj, isTenPull = false) {
   const base = rawPredictA320(mapObj);
   const mod = (mapObj.mod || 'V2').toUpperCase();
   const isV2 = mod.includes('V2');
@@ -1812,8 +1805,6 @@ function predictMap(mapObj, isTenPull = false, useSPP = false) {
   const isHR = mod.includes('HR');
   const lnPct = mapObj.ln ?? 50;
   const calib = getCalibOffset(getCalibContextKey(mod, lnPct));
-  const isSPP = !!useSPP || mod.includes('SPP');
-  const ppSR = isSPP ? mapObj.sun : mapObj.off;
   const notes = mapObj.notes || 3000;
   const lenSec = mapObj.lenSec != null ? mapObj.lenSec : parseLenSec(mapObj.len);
   const eff = getEffectiveStats({ isV2, isDT, isHR, lenSec, lnPct }).withTalent;
@@ -1852,10 +1843,10 @@ function predictMap(mapObj, isTenPull = false, useSPP = false) {
   const ratio300Penalty = (1.0 / (1.0 + Math.max(0.5, ma))) * (20.0 / 320.0);
   const v1Acc = Math.min(100.00, (a320 + ratio300Penalty) * 100);
   const displayAcc = isV2 ? v2Acc : v1Acc;
-  const pp = calcExactPP(ppSR, a320, notes, isHR);
-  const ppMean = calcExactPP(ppSR, meanA320, notes, isHR);
-  const ppLow = calcExactPP(ppSR, a320Low, notes, isHR);
-  const ppHigh = calcExactPP(ppSR, a320High, notes, isHR);
+  const pp = calcExactPP(mapObj.off, a320, notes, isHR);
+  const ppMean = calcExactPP(mapObj.off, meanA320, notes, isHR);
+  const ppLow = calcExactPP(mapObj.off, a320Low, notes, isHR);
+  const ppHigh = calcExactPP(mapObj.off, a320High, notes, isHR);
   const delta = mapObj.off - mapObj.sun;
 
   // Rating classification
@@ -2193,7 +2184,7 @@ function recommendTalentsForPP(maxSlots = 2, isTenPull = false) {
   if (_ppTalentCache.has(key)) return _ppTalentCache.get(key);
   // Pick diverse Top-16 candidate Ranked maps (top overall + top per Mod category so DT/HR/Shortburst get fair eval)
   const validMaps = state.maps.filter(m => !m.capped && m.ranked !== false);
-  const scoredBase = validMaps.map(m => ({ m, p: predictMap(m, isTenPull, false) }));
+  const scoredBase = validMaps.map(m => ({ m, p: predictMap(m, isTenPull) }));
   scoredBase.sort((a, b) => b.p.pp - a.p.pp);
   const pickMapSet = new Map();
   const addPool = (list, lim) => {
@@ -2211,7 +2202,7 @@ function recommendTalentsForPP(maxSlots = 2, isTenPull = false) {
   if (!pool.length) return null;
 
   const evalCombo = (ids) => withTalents(ids, () => {
-    const arr = pool.map(m => ({ m, pp: predictMap(m, isTenPull, false).pp })).sort((a, b) => b.pp - a.pp);
+    const arr = pool.map(m => ({ m, pp: predictMap(m, isTenPull).pp })).sort((a, b) => b.pp - a.pp);
     const top5 = arr.slice(0, Math.min(5, arr.length));
     const avg5 = top5.reduce((s, x) => s + x.pp, 0) / top5.length;
     return { ids, avg5, bestPP: arr[0].pp, bestMap: arr[0].m.title, bestMod: arr[0].m.mod };
@@ -2600,7 +2591,6 @@ function formatModArgs(mod) {
   if (s.includes('FL')) parts.push('fl');
   if (s.includes('EZ')) parts.push('ez');
   if (s.includes('V2')) parts.push('v2');
-  if (s.includes('SPP')) parts.push('spp');
   return parts.join(' ');
 }
 
@@ -2609,11 +2599,10 @@ function renderMapsTable() {
   const q = document.getElementById('f-search').value.trim().toLowerCase();
   const fStat = document.getElementById('f-status').value;
   const tenPull = document.getElementById('chk-10pull').checked;
-  const useSPP = !!document.getElementById('chk-spp')?.checked;
   const bpProfile = buildBPProfile();
 
   let rows = state.maps.map((m, idx) => {
-    const p = predictMap(m, tenPull, useSPP);
+    const p = predictMap(m, tenPull);
     const gain = m.pbPP != null ? (p.pp - m.pbPP) : p.pp;
     const wgain = calcWeightedNetGain(m.bid, p.pp, bpProfile);
     return { m, idx, p, gain, wgain };
@@ -2635,7 +2624,7 @@ function renderMapsTable() {
   tbody.innerHTML = rows.map(({ m, idx, p, gain, wgain }) => {
     const url = getBeatmapUrl(m.bid, m.title);
     const hasRealId = isValidNumericBid(m.bid);
-    const modArgs = formatModArgs(useSPP && !String(m.mod || '').toUpperCase().includes('SPP') ? (m.mod + 'SPP') : m.mod);
+    const modArgs = formatModArgs(m.mod);
     const cmd = hasRealId ? `${state.cmdPrefix} ${url}${modArgs ? ' ' + modArgs : ''}${tenPull ? ' 10' : ''}`.trim() : '';
     const otherModPB = m.pbPP == null ? bpProfile.bestByBid.get(String(m.bid)) : null;
     const pbHtml = m.pbPP != null
@@ -2652,11 +2641,11 @@ function renderMapsTable() {
           <a href="${url}" target="_blank" style="font-weight:600;">${m.title}</a>
           <div style="font-size:11px;color:var(--muted);">${hasRealId ? `ID: ${m.bid}` : '無連結（點擊自動搜尋）'}</div>
         </td>
-        <td><span class="badge b-mod">${m.mod === 'NM' ? 'NM' : '+' + m.mod}</span>${useSPP && !String(m.mod || '').toUpperCase().includes('SPP') ? ' <span class="badge b-warn" style="font-size:10px;padding:1px 5px;">SPP</span>' : ''}</td>
+        <td><span class="badge b-mod">${m.mod === 'NM' ? 'NM' : '+' + m.mod}</span></td>
         <td class="num">
-          ${useSPP ? `${m.off.toFixed(2)}★ / <b style="color:var(--gold);">${m.sun.toFixed(2)}★</b>` : `<b>${m.off.toFixed(2)}★</b> / ${m.sun.toFixed(2)}★`}
-          <div style="font-size:11px;color:${useSPP ? 'var(--gold)' : p.delta >= 0.75 ? 'var(--green)' : p.delta < 0 ? 'var(--red)' : 'var(--muted)'};">
-            ${useSPP ? `SPP 模式 (Δ歸零)` : `Δ ${p.delta >= 0 ? '+' : ''}${p.delta.toFixed(2)}★`}
+          <b>${m.off.toFixed(2)}★</b> / ${m.sun.toFixed(2)}★
+          <div style="font-size:11px;color:${p.delta >= 0.75 ? 'var(--green)' : p.delta < 0 ? 'var(--red)' : 'var(--muted)'};">
+            Δ ${p.delta >= 0 ? '+' : ''}${p.delta.toFixed(2)}★
           </div>
         </td>
         <td class="num">
@@ -2832,8 +2821,7 @@ function renderDanAndHistory() {
   tbody.innerHTML = state.history.map((h, i) => {
     const a320 = h.counts ? calcA320FromCounts(h.counts) : null;
     const notes = h.counts ? h.counts.reduce((a, b) => a + b, 0) : 3000;
-    const isSPP = String(h.mod || '').toUpperCase().includes('SPP');
-    const calcPP = a320 != null ? calcExactPP(isSPP && h.sun ? h.sun : h.off, a320, notes, h.mod.includes('HR')) : null;
+    const calcPP = a320 != null ? calcExactPP(h.off, a320, notes, h.mod.includes('HR')) : null;
     const err = calcPP != null ? (calcPP - h.pp) : null;
     const hUrl = getBeatmapUrl(h.bid, h.title);
     const hIsSearch = !isValidNumericBid(h.bid);
@@ -3077,13 +3065,9 @@ function parseDiscordText(raw, forceOverwrite = false) {
   const playBlocks = raw.split(/(?=^[^\n]*Mods:\s*\+?[A-Z0-9]+)/m);
   const parsedPlays = [];
   for (const blk of playBlocks) {
-    const hdr = blk.match(/Mods:\s*\+?([A-Z0-9+\s]+?)\s*[｜|]\s*([\d.]+)★(?:\s*[｜|]\s*([A-Z\u4e00-\u9fff]+))?/i);
+    const hdr = blk.match(/Mods:\s*\+?([A-Z0-9]+)\s*[｜|]\s*([\d.]+)★(?:\s*[｜|]\s*([A-Z\u4e00-\u9fff]+))?/i);
     if (!hdr) continue;
-    let mod = canonMod(hdr[1]);
-    const blkHead = blk.split(/\r?\n/).slice(0, 4).join(' ');
-    if (/\bSPP\b|Sunny\s*PP/i.test(blkHead) && !mod.includes('SPP')) {
-      mod = canonMod((mod === 'NM' ? '' : mod) + 'SPP');
-    }
+    const mod = canonMod(hdr[1]);
     const off = parseFloat(hdr[2]);
     const statusRaw = (hdr[3] || 'RANKED').toUpperCase();
     const isUnranked = statusRaw !== 'RANKED' || /不計分|未計入|不計入\s*BP|非\s*Ranked|LOVED|GRAVEYARD|PENDING|WIP|QUALIFIED|UNRANKED/i.test(blk);
@@ -3464,7 +3448,7 @@ document.getElementById('talents-box').addEventListener('change', e => {
 });
 
 // Map filters & actions
-['f-search', 'f-status', 'chk-10pull', 'chk-spp'].forEach(id => {
+['f-search', 'f-status', 'chk-10pull'].forEach(id => {
   document.getElementById(id).addEventListener('input', renderMapsTable);
   document.getElementById(id).addEventListener('change', renderMapsTable);
 });
