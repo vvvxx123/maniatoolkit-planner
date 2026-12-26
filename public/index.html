@@ -1524,8 +1524,8 @@ function rawPredictA320(mapObj, opts = {}) {
   const over = Math.max(0, gap - 1.0);
   let a320 = 0.967 - 0.0038 * gap - 0.00026 * over * over;
 
-  // Soft ceiling based on ACC (cross-player calibrated on ACC 51..60: ~98.4% at ACC 51, ~98.8% at ACC 60)
-  const accCeil = Math.min(0.996, 0.988 + (eff.ACC - 63) * 0.00055 + (hasTalent('v2judge') && isV2 ? 0.003 : 0) + (hasTalent('accocd') ? 0.0025 : 0));
+  // Soft ceiling based on ACC (cross-player calibrated on ACC 50..60: ~98.4% at ACC 51, ~98.8% at ACC 60)
+  const accCeil = Math.min(0.996, 0.988 + (eff.ACC - 63) * 0.00055 + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
   if (a320 > accCeil - 0.015) {
     a320 = accCeil - 0.015 * Math.exp(-(a320 - (accCeil - 0.015)) / 0.015);
   }
@@ -1536,19 +1536,19 @@ function rawPredictA320(mapObj, opts = {}) {
     if (hasTalent('surgeon')) hrAccDrop *= 0.62;
     a320 -= hrAccDrop;
   }
-  // Complete 19-talent mitigation & spread-reduction bonuses (estimated coefficients where bot internals are hidden)
-  if (hasTalent('v2judge') && isV2) a320 += 0.0040;
-  if (hasTalent('accocd')) a320 += 0.0028;
-  if (hasTalent('shortburst') && lenSec <= 120) a320 += 0.0032;
-  if (hasTalent('metro')) a320 += (core.includes('TECH') ? 0.0020 : 0.0038);
-  if (hasTalent('reader') && (core.includes('TECH') || gap > 1.5)) a320 += (core.includes('TECH') ? 0.0045 : 0.0026);
-  if (hasTalent('jackbeast') && core.includes('JACK')) a320 += 0.0032;
-  if (hasTalent('speedeng') && (isDT || (mapObj.sun || 0) >= 6.8 || core.includes('SPD'))) a320 += 0.0030;
-  if (hasTalent('invhand') && lnPct >= 30) a320 += 0.0042;
-  if (hasTalent('feather') && lnPct >= 30 && isV2) a320 += 0.0045;
-  if (hasTalent('lnwall') && lnPct >= 30) a320 += 0.0048;
-  if (hasTalent('bigheart') && gap > 2.0) a320 += 0.0032;
-  if (hasTalent('surgeon') && !isHR && (mapObj.od || 0) >= 8.5) a320 += 0.0030;
+  // Complete 19-talent mitigation & spread-reduction bonuses (v2judge calibrated on Player 3; other hidden-mitigation talents scaled consistently)
+  if (hasTalent('v2judge') && isV2) a320 += 0.0018;
+  if (hasTalent('accocd')) a320 += 0.0018;
+  if (hasTalent('shortburst') && lenSec <= 120) a320 += 0.0022;
+  if (hasTalent('metro')) a320 += (core.includes('TECH') ? 0.0015 : 0.0028);
+  if (hasTalent('reader') && (core.includes('TECH') || gap > 1.5)) a320 += (core.includes('TECH') ? 0.0032 : 0.0018);
+  if (hasTalent('jackbeast') && core.includes('JACK')) a320 += 0.0024;
+  if (hasTalent('speedeng') && (isDT || (mapObj.sun || 0) >= 6.8 || core.includes('SPD'))) a320 += 0.0022;
+  if (hasTalent('invhand') && lnPct >= 30) a320 += 0.0030;
+  if (hasTalent('feather') && lnPct >= 30 && isV2) a320 += 0.0030;
+  if (hasTalent('lnwall') && lnPct >= 30) a320 += 0.0032;
+  if (hasTalent('bigheart') && gap > 2.0) a320 += 0.0024;
+  if (hasTalent('surgeon') && !isHR && (mapObj.od || 0) >= 8.5) a320 += 0.0022;
 
   return { a320: Math.max(0.55, Math.min(0.997, a320)), val, effPower, gap };
 }
@@ -1937,17 +1937,17 @@ function predictDan(d, isHighRoll = false, statOverride = null, periphOverride =
   const over = Math.min(16.0, Math.max(0, gap - 1.0));
   const tail = Math.max(0, gap - 17.0);
   let a320 = 0.962 - 0.0039 * gap - 0.00027 * over * over - 0.0022 * tail;
-  if (hasTalent('v2judge') && d.isLN) a320 += 0.0045;
-  if (hasTalent('accocd')) a320 += 0.0028;
-  if (hasTalent('metro')) a320 += (d.isLN ? 0.0020 : 0.0035);
-  if (hasTalent('reader')) a320 += (d.isLN ? 0.0020 : 0.0042);
-  if (hasTalent('bigheart')) a320 += 0.0038;
-  if (hasTalent('surgeon') && (d.od || 8.0) >= 8.5) a320 += 0.0035;
-  if (hasTalent('speedeng') && !d.isLN && (d.sunny || 0) >= 6.0) a320 += 0.0028;
-  if (hasTalent('jackbeast') && !d.isLN && (w.JACK || 0) >= 0.08) a320 += 0.0030;
-  if (hasTalent('invhand') && d.isLN) a320 += 0.0042;
-  if (hasTalent('feather') && d.isLN) a320 += 0.0045;
-  if (hasTalent('lnwall') && d.isLN) a320 += 0.0048;
+  if (hasTalent('v2judge') && d.isLN) a320 += 0.0025;
+  if (hasTalent('accocd')) a320 += 0.0018;
+  if (hasTalent('metro')) a320 += (d.isLN ? 0.0015 : 0.0026);
+  if (hasTalent('reader')) a320 += (d.isLN ? 0.0015 : 0.0032);
+  if (hasTalent('bigheart')) a320 += 0.0028;
+  if (hasTalent('surgeon') && (d.od || 8.0) >= 8.5) a320 += 0.0024;
+  if (hasTalent('speedeng') && !d.isLN && (d.sunny || 0) >= 6.0) a320 += 0.0022;
+  if (hasTalent('jackbeast') && !d.isLN && (w.JACK || 0) >= 0.08) a320 += 0.0024;
+  if (hasTalent('invhand') && d.isLN) a320 += 0.0030;
+  if (hasTalent('feather') && d.isLN) a320 += 0.0030;
+  if (hasTalent('lnwall') && d.isLN) a320 += 0.0032;
   const rollBoost = isHighRoll ? (hasTalent('hunter') ? 0.014 : 0.010) : 0;
   a320 = Math.max(0.60, Math.min(0.996, a320 + getCalibOffset(d.isLN ? 'LN' : 'RICE') + rollBoost));
   const acc = Math.min(99.95, (a320 + (d.isLN ? 0.0122 : 0.0145)) * 100);
