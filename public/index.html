@@ -2918,6 +2918,35 @@ function parseDiscordText(raw, forceOverwrite = false) {
   }
   const tpM = raw.match(/可用\s*TP[：:]\s*(\d+)/);
   if (tpM) { state.tp = parseInt(tpM[1], 10); logs.push(`✅ 更新可用 TP → <b>${state.tp}</b>`); updated++; }
+  const tpDailyM = raw.match(/今日已獲\s*(\d+\s*\/\s*\d+)\s*TP/i);
+  if (tpDailyM) {
+    state.dailyTP = tpDailyM[1].replace(/\s+/g, ' ');
+    logs.push(`✅ 同步今日 TP 上限進度 → <b>${state.dailyTP}</b>`);
+    updated++;
+  }
+  const panelPPM = raw.match(/模擬總\s*PP[：:]\s*([\d,]+\.\d+)\s*pp/i);
+  if (panelPPM) {
+    const ppVal = parseFloat(panelPPM[1].replace(/,/g, ''));
+    if (forceOverwrite || ppVal > state.totalPP) {
+      state.totalPP = ppVal;
+      logs.push(`✅ 同步模擬總 PP → <b>${state.totalPP.toFixed(2)} pp</b>`);
+      updated++;
+    }
+  }
+  const inlineTalM = raw.match(/天賦[：:]\s*([^\n]+)/);
+  if (inlineTalM && !/第\s*1\s*格[：:]/.test(raw)) {
+    const parts = inlineTalM[1].split(/[＋+、,]/).map(s => s.trim()).filter(Boolean);
+    const matchedIds = [];
+    for (const part of parts) {
+      const found = TALENTS.find(t => t.id !== 'none' && part.includes(t.name.replace(/^[^\u4e00-\u9fffA-Za-z0-9]+/, '').trim()));
+      if (found && !matchedIds.includes(found.id)) matchedIds.push(found.id);
+    }
+    if (matchedIds.length) {
+      state.talents = [matchedIds[0] || 'none', matchedIds[1] || 'none', matchedIds[2] || 'none'];
+      logs.push(`🧬 從修練面板同步天賦 → <b>${matchedIds.map(id => TALENT_MAP[id]?.name || id).join(' ＋ ')}</b>`);
+      updated++;
+    }
+  }
 
   // 1b. Check Peripheral Shop text (e.g. 音訊延遲 ★★☆☆)
   const periphNames = [
