@@ -284,11 +284,29 @@
         <div class="card">
           <h2>
             <span>🧬 天賦配置（共 3 格，未解鎖可留「無裝備」）</span>
+            <button class="btn sm sec" id="btn-restore-talents" style="display:none;">↺ 還原原天賦</button>
           </h2>
           <div id="talents-box"></div>
           <div class="note" style="margin-top:8px;">
-            💡 切換天賦（例如把「裝備獵人」換成「V2 裁判官」「倍速超頻」「讀譜大師」）後，直接切回 <b>🗺️ 圖庫</b> 或 <b>🏆 段位模擬</b> 就能即時預覽 PP 與段位準度漲幅！
+            💡 切換天賦後，雷達圖、懸崖圖、<b>🗺️ 圖庫</b>、<b>🏆 段位模擬</b>與 <b>TP 打折升級方案</b>都會即時重算！
           </div>
+        </div>
+
+        <div class="card">
+          <h2>
+            <span>✨ 實時天賦推薦（刷 PP 最高／攻克段位／省 TP）</span>
+            <span class="flex-row" style="gap:6px;">
+              <select id="trec-slots" style="padding:3px 6px;font-size:11.5px;">
+                <option value="2">2 格（雙10段）</option>
+                <option value="3">3 格（雙15段）</option>
+              </select>
+              <select id="trec-ppmode" style="padding:3px 6px;font-size:11.5px;">
+                <option value="single">單場穩刷</option>
+                <option value="ten">10連衝榜</option>
+              </select>
+            </span>
+          </h2>
+          <div id="talent-rec-box" style="font-size:12.5px;line-height:1.65;"></div>
         </div>
       </div>
     </div>
@@ -1400,10 +1418,30 @@ function parseLenSec(str) {
   if (!m) return 180;
   return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
 }
+let _talentOverride = null;
 function activeTalents() {
-  return state.talents.slice(0, 3).filter(t => t && t !== 'none');
+  const src = _talentOverride || state.talents;
+  return src.slice(0, 3).filter(t => t && t !== 'none');
 }
 function hasTalent(id) { return activeTalents().includes(id); }
+function withTalents(tArr, fn) {
+  const prev = _talentOverride;
+  _talentOverride = tArr;
+  try { return fn(); } finally { _talentOverride = prev; }
+}
+function getActiveDiscountInfo(statKey) {
+  let mult = 1.0;
+  const tags = [];
+  if (hasTalent('hex')) { mult *= 0.94; tags.push('六邊形-6%'); }
+  if (statKey) {
+    if (hasTalent('fastkey') && (statKey === 'SPD' || statKey === 'JACK')) { mult *= 0.82; tags.push('速鍵-18%'); }
+    if (hasTalent('lnblood') && (statKey === 'CRD' || statKey === 'REL')) { mult *= 0.82; tags.push('長條血統-18%'); }
+    if (hasTalent('readstam') && (statKey === 'TECH' || statKey === 'STA')) { mult *= 0.82; tags.push('讀譜耐力-18%'); }
+    if (hasTalent('accocd') && (statKey === 'ACC' || statKey === 'CON')) { mult *= 0.82; tags.push('準度強迫症-18%'); }
+  }
+  const pct = Math.round((1 - mult) * 100);
+  return { mult, pct, tags, label: pct > 0 ? `🏷️-${pct}%` : '' };
+}
 
 function calcExactPP(offSR, a320, notes = 3000, isHR = false) {
   const srTerm = Math.pow(Math.max(offSR - 0.15, 0.05), 2.2);
@@ -1483,6 +1521,8 @@ function rawPredictA320(mapObj, opts = {}) {
   const shortboardGap = Math.max(0, cAvg - minCore);
   const shortPen = shortboardGap * (hasTalent('hex') ? 0.08 : 0.11);
   effPower -= shortPen;
+  // LN Wall hold-stamina & multi-finger pressure relief
+  if (hasTalent('lnwall') && lnPct >= 30) effPower += 2.2;
 
   let lenAdj = 0;
   if (lenSec <= 120) lenAdj = -1.2;
@@ -1507,10 +1547,19 @@ function rawPredictA320(mapObj, opts = {}) {
     if (hasTalent('surgeon')) hrAccDrop *= 0.62;
     a320 -= hrAccDrop;
   }
-  // Talent precision bonuses
-  if (hasTalent('v2judge') && isV2) a320 += 0.0035;
-  if (hasTalent('shortburst') && lenSec <= 120) a320 += 0.003;
-  if (hasTalent('metro')) a320 += 0.003;
+  // Complete 19-talent mitigation & spread-reduction bonuses (estimated coefficients where bot internals are hidden)
+  if (hasTalent('v2judge') && isV2) a320 += 0.0040;
+  if (hasTalent('accocd')) a320 += 0.0028;
+  if (hasTalent('shortburst') && lenSec <= 120) a320 += 0.0032;
+  if (hasTalent('metro')) a320 += (core.includes('TECH') ? 0.0020 : 0.0038);
+  if (hasTalent('reader') && (core.includes('TECH') || gap > 1.5)) a320 += (core.includes('TECH') ? 0.0045 : 0.0026);
+  if (hasTalent('jackbeast') && core.includes('JACK')) a320 += 0.0032;
+  if (hasTalent('speedeng') && (isDT || (mapObj.sun || 0) >= 6.8 || core.includes('SPD'))) a320 += 0.0030;
+  if (hasTalent('invhand') && lnPct >= 30) a320 += 0.0042;
+  if (hasTalent('feather') && lnPct >= 30 && isV2) a320 += 0.0045;
+  if (hasTalent('lnwall') && lnPct >= 30) a320 += 0.0048;
+  if (hasTalent('bigheart') && gap > 2.0) a320 += 0.0032;
+  if (hasTalent('surgeon') && !isHR && (mapObj.od || 0) >= 8.5) a320 += 0.0030;
 
   return { a320: Math.max(0.55, Math.min(0.997, a320)), val, effPower, gap };
 }
@@ -1533,29 +1582,72 @@ function getHistoryMeanA320(h) {
   return bestA;
 }
 
-let _calibCacheVal = null;
+let _calibProfileCache = null;
 let _danPlanCache = new Map();
+let _danTalentCache = new Map();
+let _ppTalentCache = new Map();
 function invalidateMathCaches() {
-  _calibCacheVal = null;
+  _calibProfileCache = null;
   _danPlanCache.clear();
+  _danTalentCache.clear();
+  _ppTalentCache.clear();
 }
 
-function getCalibOffset() {
-  if (!state.autoCalib) return 0;
-  if (_calibCacheVal !== null) return _calibCacheVal;
-  // Compare non-HR normal history runs using unbiased mean a320 (never inflated by best-of-10 peaks)
-  const diffs = [];
-  for (const h of state.history) {
-    if (String(h.mod || '').toUpperCase().includes('HR')) continue;
-    const realA = getHistoryMeanA320(h);
-    if (!realA || realA < 0.85) continue;
-    const raw = rawPredictA320({ sun:h.sun, mod:h.mod, lenSec:h.lenSec || 300, ln:h.ln ?? 50, core:h.core || ['CRD','REL'] });
-    diffs.push(realA - raw.a320);
+function getCalibContextKey(modStr, lnPct) {
+  const m = String(modStr || '').toUpperCase();
+  if (m.includes('HR')) return 'HR';
+  if (m.includes('DT') || m.includes('NC')) return 'DT';
+  return (lnPct != null ? lnPct : 50) >= 35 ? 'LN' : 'RICE';
+}
+
+function getCalibProfile() {
+  if (!state.autoCalib) {
+    return { GLOBAL: 0, LN: 0, RICE: 0, DT: 0, HR: 0, counts: { GLOBAL: 0, LN: 0, RICE: 0, DT: 0, HR: 0 } };
   }
-  if (!diffs.length) { _calibCacheVal = 0; return 0; }
-  const mean = diffs.reduce((a, b) => a + b, 0) / diffs.length;
-  _calibCacheVal = Math.max(-0.025, Math.min(0.025, mean));
-  return _calibCacheVal;
+  if (_calibProfileCache) return _calibProfileCache;
+  // Always compute personal calibration independent of temporary talent simulation (_talentOverride)!
+  const buckets = { GLOBAL: [], LN: [], RICE: [], DT: [], HR: [] };
+  withTalents(null, () => {
+    for (const h of state.history) {
+      const realA = getHistoryMeanA320(h);
+      if (!realA || realA < 0.85) continue;
+      const ctx = getCalibContextKey(h.mod, h.ln ?? 50);
+      const refRaw = h.snapRawA320 != null
+        ? h.snapRawA320
+        : rawPredictA320({ sun: h.sun, mod: h.mod, lenSec: h.lenSec || 300, ln: h.ln ?? 50, core: h.core || ['CRD', 'REL'] }).a320;
+      const diff = realA - refRaw;
+      buckets[ctx].push(diff);
+      if (ctx !== 'HR') buckets.GLOBAL.push(diff);
+    }
+  });
+  const clamp = v => Math.max(-0.035, Math.min(0.035, v));
+  const avg = arr => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+  const gOff = clamp(avg(buckets.GLOBAL));
+  const shrink = (arr, prior) => {
+    if (!arr.length) return prior;
+    const w = arr.length / (arr.length + 2.0);
+    return clamp(w * avg(arr) + (1 - w) * prior);
+  };
+  _calibProfileCache = {
+    GLOBAL: gOff,
+    LN: shrink(buckets.LN, gOff),
+    RICE: shrink(buckets.RICE, gOff),
+    DT: shrink(buckets.DT, gOff),
+    HR: shrink(buckets.HR, 0),
+    counts: {
+      GLOBAL: buckets.GLOBAL.length,
+      LN: buckets.LN.length,
+      RICE: buckets.RICE.length,
+      DT: buckets.DT.length,
+      HR: buckets.HR.length
+    }
+  };
+  return _calibProfileCache;
+}
+
+function getCalibOffset(ctx = 'GLOBAL') {
+  const prof = getCalibProfile();
+  return prof[ctx] != null ? prof[ctx] : prof.GLOBAL;
 }
 
 function getMapEmpiricalProfile(mapObj) {
@@ -1725,21 +1817,23 @@ function estimateURandMA(mapObj, a320, gap) {
 
 function predictMap(mapObj, isTenPull = false, useSPP = false) {
   const base = rawPredictA320(mapObj);
-  const calib = getCalibOffset();
   const mod = (mapObj.mod || 'V2').toUpperCase();
   const isV2 = mod.includes('V2');
   const isDT = mod.includes('DT') || mod.includes('NC');
   const isHR = mod.includes('HR');
+  const lnPct = mapObj.ln ?? 50;
+  const calib = getCalibOffset(getCalibContextKey(mod, lnPct));
   const isSPP = !!useSPP || mod.includes('SPP');
   const ppSR = isSPP ? mapObj.sun : mapObj.off;
   const notes = mapObj.notes || 3000;
   const lenSec = mapObj.lenSec != null ? mapObj.lenSec : parseLenSec(mapObj.len);
-  const eff = getEffectiveStats({ isV2, isDT, isHR, lenSec, lnPct: mapObj.ln ?? 50 }).withTalent;
+  const eff = getEffectiveStats({ isV2, isDT, isHR, lenSec, lnPct }).withTalent;
 
   // Dynamic single-run sigma empirically locked by Zero-Risk 5x (short V2 0.44%), SEV-26 7x (long V2 0.32%), TESHiKANi/Masshiro (DTV2 ~1.0%)
   const noteScale = Math.min(1.45, Math.max(0.65, Math.sqrt(5000.0 / Math.max(1500.0, notes))));
   const conScale = Math.max(0.70, 1.0 - (eff.CON - 65) * 0.008);
-  const priorSigma = (0.0022 + Math.max(0, base.gap - 2.0) * 0.00038) * (isDT ? 2.15 : 0.85) * noteScale * conScale;
+  let priorSigma = (0.0022 + Math.max(0, base.gap - 2.0) * 0.00038) * (isDT ? 2.15 : 0.85) * noteScale * conScale;
+  if (hasTalent('lnwall') && lnPct >= 30) priorSigma *= 0.88;
 
   // Empirical per-map adjustment when this exact (bid, mod) already has play history
   const emp = getMapEmpiricalProfile(mapObj);
@@ -1756,10 +1850,11 @@ function predictMap(mapObj, isTenPull = false, useSPP = false) {
   }
   meanA320 = Math.max(0.55, Math.min(0.996, meanA320));
 
-  // 10-pull expected best-of-10 upside (1.54σ × hunter +25% positive luck)
+  // 10-pull expected best-of-10 upside (1.54σ × hunter +25% positive luck) & bigheart -50% negative luck
   const rollBoost = Math.min(0.022, sigma * 1.54 * (hasTalent('hunter') ? 1.25 : 1.0));
+  const negMult = hasTalent('bigheart') ? 0.60 : 1.20;
   const a320 = Math.max(0.55, Math.min(0.997, meanA320 + (isTenPull ? rollBoost : 0)));
-  const a320Low = Math.max(0.55, meanA320 - sigma * 1.2);
+  const a320Low = Math.max(0.55, meanA320 - sigma * negMult);
   const a320High = Math.min(0.997, meanA320 + rollBoost);
 
   const { ur, ma, urFloor } = estimateURandMA(mapObj, a320, base.gap);
@@ -1828,6 +1923,7 @@ function predictDan(d, isHighRoll = false, statOverride = null, periphOverride =
   const minAxis = Math.min(...keyAxes.map(k => eff[k] || 50));
   const shortPen = Math.max(0, effPower - minAxis) * (hasTalent('hex') ? 0.09 : 0.13);
   effPower -= shortPen;
+  if (hasTalent('lnwall') && d.isLN) effPower += 2.2;
 
   // Marathon length & OD 9.0 pressure
   const lenMin = (d.lenSec || 480) / 60;
@@ -1842,9 +1938,18 @@ function predictDan(d, isHighRoll = false, statOverride = null, periphOverride =
   const tail = Math.max(0, gap - 17.0);
   let a320 = 0.962 - 0.0039 * gap - 0.00027 * over * over - 0.0022 * tail;
   if (hasTalent('v2judge') && d.isLN) a320 += 0.0045;
-  if (hasTalent('bigheart')) a320 += 0.0035;
+  if (hasTalent('accocd')) a320 += 0.0028;
+  if (hasTalent('metro')) a320 += (d.isLN ? 0.0020 : 0.0035);
+  if (hasTalent('reader')) a320 += (d.isLN ? 0.0020 : 0.0042);
+  if (hasTalent('bigheart')) a320 += 0.0038;
+  if (hasTalent('surgeon') && (d.od || 8.0) >= 8.5) a320 += 0.0035;
+  if (hasTalent('speedeng') && !d.isLN && (d.sunny || 0) >= 6.0) a320 += 0.0028;
+  if (hasTalent('jackbeast') && !d.isLN && (w.JACK || 0) >= 0.08) a320 += 0.0030;
+  if (hasTalent('invhand') && d.isLN) a320 += 0.0042;
+  if (hasTalent('feather') && d.isLN) a320 += 0.0045;
+  if (hasTalent('lnwall') && d.isLN) a320 += 0.0048;
   const rollBoost = isHighRoll ? (hasTalent('hunter') ? 0.014 : 0.010) : 0;
-  a320 = Math.max(0.60, Math.min(0.996, a320 + getCalibOffset() + rollBoost));
+  a320 = Math.max(0.60, Math.min(0.996, a320 + getCalibOffset(d.isLN ? 'LN' : 'RICE') + rollBoost));
   const acc = Math.min(99.95, (a320 + (d.isLN ? 0.0122 : 0.0145)) * 100);
   return { acc, a320, val, effPower, gap, weights: w };
 }
@@ -1862,7 +1967,7 @@ function getDailyTPIncome() {
 }
 
 function computeCheapestDanPlan(d, isHighRoll = false, periphOverride = null) {
-  const cacheKey = !periphOverride ? `${d.id || d.name}|${isHighRoll ? 1 : 0}` : null;
+  const cacheKey = (!periphOverride && !_talentOverride) ? `${d.id || d.name}|${isHighRoll ? 1 : 0}` : null;
   if (cacheKey && _danPlanCache.has(cacheKey)) return _danPlanCache.get(cacheKey);
   const sim = { ...state.stats };
   const start = { ...state.stats };
@@ -2011,6 +2116,200 @@ function getSequentialTPPlan(dansList, steps = 3) {
   return picks;
 }
 
+// ==================== LIVE TALENT RECOMMENDER (DAN CLEAR / MAX PP / TP SAVER) ====================
+function getCombos(arr, k) {
+  const out = [];
+  const rec = (start, cur) => {
+    if (cur.length === k) { out.push([...cur]); return; }
+    for (let i = start; i <= arr.length - (k - cur.length); i++) {
+      cur.push(arr[i]);
+      rec(i + 1, cur);
+      cur.pop();
+    }
+  };
+  rec(0, []);
+  return out;
+}
+
+function formatTalentComboHtml(ids) {
+  return ids.filter(id => id && id !== 'none').map(id => `<b>${TALENT_MAP[id]?.name || id}</b>`).join(' ＋ ');
+}
+
+function getBestGrowthTalentForDan(d, basePlan) {
+  if (!basePlan || basePlan.alreadyPass || !basePlan.reachable || basePlan.totalTP < 40) return null;
+  const growthIds = ['readstam', 'lnblood', 'fastkey', 'accocd', 'hex'];
+  const cur = activeTalents();
+  let best = null;
+  for (const gid of growthIds) {
+    if (cur.includes(gid)) continue;
+    // Test adding gid (or swapping out a non-discount slot if already 3 equipped)
+    const testT = cur.length < 3 ? [...cur, gid] : [cur[0], cur[1], gid];
+    const alt = withTalents(testT, () => computeCheapestDanPlan(d, false));
+    if (!alt.reachable) continue;
+    const saved = basePlan.totalTP - alt.totalTP;
+    if (saved > 10 && (!best || saved > best.saved)) {
+      best = { id: gid, name: TALENT_MAP[gid]?.name || gid, newTP: alt.totalTP, saved, testT };
+    }
+  }
+  return best;
+}
+
+function recommendTalentsForDan(d, maxSlots = 2) {
+  const key = `${d.id || d.name}|${maxSlots}`;
+  if (_danTalentCache.has(key)) return _danTalentCache.get(key);
+  const curAcc = predictDan(d, false).acc;
+  const cands = TALENTS.filter(t => t.id !== 'none' && t.id !== 'hunter').map(t => t.id);
+  const singleScores = cands.map(id => ({
+    id,
+    acc: withTalents([id], () => predictDan(d, false).acc)
+  })).sort((a, b) => b.acc - a.acc);
+  const topPool = singleScores.slice(0, 7).map(x => x.id);
+  const combos = getCombos(topPool, Math.min(maxSlots, topPool.length));
+  let best = null;
+  for (const combo of combos) {
+    const acc = withTalents(combo, () => predictDan(d, false).acc);
+    if (!best || acc > best.acc) best = { ids: combo, acc };
+  }
+  const padIds = best ? [...best.ids, 'none', 'none'].slice(0, 3) : ['none', 'none', 'none'];
+  const curPlan = computeCheapestDanPlan(d, false);
+  const altPlan = best ? withTalents(padIds, () => computeCheapestDanPlan(d, false)) : curPlan;
+  const res = {
+    curAcc,
+    bestAcc: best ? best.acc : curAcc,
+    gainAcc: best ? (best.acc - curAcc) : 0,
+    bestIds: best ? best.ids : [],
+    padIds,
+    canDirectPass: best ? best.acc >= d.targetAcc : false,
+    curTP: curPlan.reachable ? curPlan.totalTP : null,
+    altTP: altPlan.reachable ? altPlan.totalTP : null,
+    savedTP: (curPlan.reachable && altPlan.reachable) ? Math.max(0, curPlan.totalTP - altPlan.totalTP) : 0
+  };
+  _danTalentCache.set(key, res);
+  return res;
+}
+
+function recommendTalentsForPP(maxSlots = 2, isTenPull = false) {
+  const key = `${maxSlots}|${isTenPull ? 1 : 0}`;
+  if (_ppTalentCache.has(key)) return _ppTalentCache.get(key);
+  // Pick diverse Top-16 candidate Ranked maps (top overall + top per Mod category so DT/HR/Shortburst get fair eval)
+  const validMaps = state.maps.filter(m => !m.capped && m.ranked !== false);
+  const scoredBase = validMaps.map(m => ({ m, p: predictMap(m, isTenPull, false) }));
+  scoredBase.sort((a, b) => b.p.pp - a.p.pp);
+  const pickMapSet = new Map();
+  const addPool = (list, lim) => {
+    let n = 0;
+    for (const x of list) {
+      const k = `${x.m.bid}|${x.m.mod}`;
+      if (!pickMapSet.has(k)) { pickMapSet.set(k, x.m); n++; if (n >= lim) break; }
+    }
+  };
+  addPool(scoredBase, 10);
+  addPool(scoredBase.filter(x => String(x.m.mod).toUpperCase().includes('DT')), 4);
+  addPool(scoredBase.filter(x => parseLenSec(x.m.len) <= 120), 3);
+  addPool(scoredBase.filter(x => String(x.m.mod).toUpperCase().includes('HT')), 3);
+  const pool = [...pickMapSet.values()];
+  if (!pool.length) return null;
+
+  const evalCombo = (ids) => withTalents(ids, () => {
+    const arr = pool.map(m => ({ m, pp: predictMap(m, isTenPull, false).pp })).sort((a, b) => b.pp - a.pp);
+    const top5 = arr.slice(0, Math.min(5, arr.length));
+    const avg5 = top5.reduce((s, x) => s + x.pp, 0) / top5.length;
+    return { ids, avg5, bestPP: arr[0].pp, bestMap: arr[0].m.title, bestMod: arr[0].m.mod };
+  });
+
+  const curEval = evalCombo(state.talents);
+  const cands = TALENTS.filter(t => t.id !== 'none').map(t => t.id);
+  const singleTop = cands.map(id => ({ id, avg5: evalCombo([id]).avg5 })).sort((a, b) => b.avg5 - a.avg5).slice(0, 7).map(x => x.id);
+
+  let fullBest = null;
+  for (const combo of getCombos(singleTop, Math.min(maxSlots, singleTop.length))) {
+    const ev = evalCombo(combo);
+    if (!fullBest || ev.avg5 > fullBest.avg5) fullBest = ev;
+  }
+
+  let hunterBest = null;
+  if (maxSlots >= 2) {
+    const noHunter = singleTop.filter(id => id !== 'hunter');
+    for (const combo of getCombos(noHunter, Math.min(maxSlots - 1, noHunter.length))) {
+      const ev = evalCombo([...combo, 'hunter']);
+      if (!hunterBest || ev.avg5 > hunterBest.avg5) hunterBest = ev;
+    }
+  }
+
+  const res = { curEval, fullBest, hunterBest };
+  _ppTalentCache.set(key, res);
+  return res;
+}
+
+function renderTalentRecommender() {
+  const box = document.getElementById('talent-rec-box');
+  if (!box) return;
+  const maxSlots = parseInt(document.getElementById('trec-slots')?.value || '2', 10);
+  const isTen = (document.getElementById('trec-ppmode')?.value || 'single') === 'ten';
+  const ppRec = recommendTalentsForPP(maxSlots, isTen);
+  const targets = getActiveTargetDans(state.dans);
+
+  const mkApplyBtn = (ids) => {
+    const padded = [...ids, 'none', 'none'].slice(0, 3).join(',');
+    return `<button class="btn sm sec" data-applytalents="${padded}" style="padding:2px 8px;font-size:11px;margin-left:6px;">⚡ 預覽套用</button>`;
+  };
+
+  let html = '';
+  if (ppRec && ppRec.fullBest) {
+    const diffFull = ppRec.fullBest.avg5 - ppRec.curEval.avg5;
+    const shortBest = ppRec.fullBest.bestMap.length > 26 ? ppRec.fullBest.bestMap.slice(0, 25) + '…' : ppRec.fullBest.bestMap;
+    html += `
+      <div class="talent-slot" style="padding:9px 11px;">
+        <div class="flex-row" style="justify-content:space-between;">
+          <b style="color:var(--cyan);">🔥 刷 PP 最強配裝（${maxSlots} 格・${isTen ? '10連衝榜' : '單場穩刷'}）</b>
+          ${mkApplyBtn(ppRec.fullBest.ids)}
+        </div>
+        <div style="margin-top:4px;">推薦：${formatTalentComboHtml(ppRec.fullBest.ids)}</div>
+        <div style="color:var(--muted);font-size:11.5px;margin-top:2px;">
+          前 5 潛力圖均 PP：<b>${ppRec.curEval.avg5.toFixed(0)}</b> → <b style="color:var(--green);">${ppRec.fullBest.avg5.toFixed(0)} pp</b>（${diffFull >= 0 ? '+' : ''}${diffFull.toFixed(1)} pp）｜最高單曲 <b>${ppRec.fullBest.bestPP.toFixed(0)} pp</b>（${shortBest} +${ppRec.fullBest.bestMod}）
+        </div>
+        ${ppRec.hunterBest ? `
+          <div style="margin-top:5px;padding-top:5px;border-top:1px dashed rgba(255,255,255,.07);font-size:11.5px;">
+            💎 <b>保留裝備獵人（刷 GP＋PP 兼顧）</b>：${formatTalentComboHtml(ppRec.hunterBest.ids)} → 均 <b>${ppRec.hunterBest.avg5.toFixed(0)} pp</b>（${(ppRec.hunterBest.avg5 - ppRec.curEval.avg5) >= 0 ? '+' : ''}${(ppRec.hunterBest.avg5 - ppRec.curEval.avg5).toFixed(1)} pp）${mkApplyBtn(ppRec.hunterBest.ids)}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  for (const d of targets) {
+    const rec = recommendTalentsForDan(d, maxSlots);
+    const curPlan = computeCheapestDanPlan(d, false);
+    const growthBest = getBestGrowthTalentForDan(d, curPlan);
+    const icon = d.isLN ? '🌊' : '🗡️';
+    const passTag = rec.canDirectPass
+      ? `<span class="badge b-t0" style="font-size:10.5px;">可直接穩過！</span>`
+      : rec.savedTP > 0
+        ? `<span class="badge b-gamba" style="font-size:10.5px;">省約 ${rec.savedTP} TP</span>`
+        : '';
+    html += `
+      <div class="talent-slot" style="padding:9px 11px;">
+        <div class="flex-row" style="justify-content:space-between;">
+          <b style="color:${d.isLN ? '#c084fc' : '#fde68a'};">${icon} 攻克 ${d.name.split('（')[0]} 最強（${maxSlots} 格）</b>
+          <span>${passTag}${mkApplyBtn(rec.bestIds)}</span>
+        </div>
+        <div style="margin-top:4px;">推薦：${formatTalentComboHtml(rec.bestIds)}</div>
+        <div style="color:var(--muted);font-size:11.5px;margin-top:2px;">
+          預估準度：<b>${rec.curAcc.toFixed(2)}%</b> → <b style="color:var(--green);">${rec.bestAcc.toFixed(2)}%</b>（${rec.gainAcc >= 0 ? '+' : ''}${rec.gainAcc.toFixed(2)}%｜門檻 ${d.targetAcc.toFixed(1)}%）
+        </div>
+        ${growthBest ? `
+          <div style="margin-top:4px;font-size:11.5px;color:#6ee7b7;">
+            🏷️ 練功改裝 <b>${growthBest.name}</b>（對應軸打折）：穩過花費 <b>${curPlan.totalTP} → ${growthBest.newTP} TP</b>（現省 <b>${growthBest.saved} TP</b>）${mkApplyBtn(growthBest.testT)}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  html += `<div style="font-size:11px;color:var(--muted);margin-top:4px;">⚠️ 減傷／降擴散型天賦（長條壁壘、反鍵異形、羽量放鍵、讀譜大師等）含推測係數，實際體感可用「📥 貼上 DC 結算」分情境自動校準。</div>`;
+  box.innerHTML = html;
+}
+
 // ==================== UI RENDERERS ====================
 function showToast(msg) {
   const el = document.getElementById('toast');
@@ -2095,6 +2394,7 @@ function renderStatsEditor() {
   const activeDans = getActiveTargetDans(state.dans);
   if (seqTop3.length) {
     const lowPrio = tpRank.length ? tpRank[tpRank.length - 1] : null;
+    const activeDiscList = ['hex','fastkey','lnblood','readstam','accocd'].filter(id => hasTalent(id)).map(id => TALENT_MAP[id]?.name);
     const quickDanPlans = activeDans.map(d => {
       const sp = computeCheapestDanPlan(d, false);
       const hp = computeCheapestDanPlan(d, true);
@@ -2103,8 +2403,11 @@ function renderStatsEditor() {
       return `<b>${d.name}</b>：${spTxt}${hpTxt ? `（${hpTxt}）` : ''}`;
     }).join(' ｜ ');
     document.getElementById('tp-advice').innerHTML =
-      `🧠 <b>TP 實時最賺升級順序（前三優先，若同軸仍最賺會連續推薦）</b>：<br>` +
-      seqTop3.map((x, i) => `<b>#${i+1} ${x.key} ${x.zh}</b> (Lv.${x.from}→${x.to}，約 <code>${x.cost} TP</code>)`).join('　▶　') +
+      `🧠 <b>TP 實時最賺升級順序（已採納天賦打折${activeDiscList.length ? '：' + activeDiscList.join('、') : '：無折扣'}）</b>：<br>` +
+      seqTop3.map((x, i) => {
+        const dTag = getActiveDiscountInfo(x.key).label;
+        return `<b>#${i+1} ${x.key} ${x.zh}</b> (Lv.${x.from}→${x.to}，約 <code>${x.cost} TP</code>${dTag ? ` <span style="color:#34d399;font-size:11px;">${dTag}</span>` : ''})`;
+      }).join('　▶　') +
       (quickDanPlans ? `<br><span style="color:#6ee7b7;font-size:12px;">💰 <b>最便宜通關估算</b>：${quickDanPlans}（詳細配點見「🏆 段位模擬」）</span>` : '') +
       (lowPrio ? `<br><span style="color:var(--muted);font-size:12px;">💡 目前對雙段位邊際效益最低：${lowPrio.key} ${lowPrio.zh} (Lv.${lowPrio.lv}，先緩點把 TP 集中給前三順位！)</span>` : '');
   }
@@ -2454,11 +2757,22 @@ function renderDanAndHistory() {
       const periphLine = periphSaver
         ? `<span style="color:#fde68a;">🛒 搭配外設省 TP：先升 <b>${periphSaver.periph}（${periphSaver.key} ${periphSaver.st}★→${periphSaver.st+1}★，${periphSaver.costGP} GP）</b> → 穩過降至 <b>${periphSaver.newTP} TP</b>（省 <b>${periphSaver.savedTP} TP</b>！）</span>`
         : '';
+      const danSlotCount = parseInt(document.getElementById('trec-slots')?.value || '2', 10);
+      const tRec = nearIds.has(d.id) ? recommendTalentsForDan(d, danSlotCount) : null;
+      const tRecLine = (tRec && tRec.gainAcc > 0.08)
+        ? `<span style="color:#c4b5fd;">🧬 攻克此段位最強天賦（${danSlotCount}格）：${formatTalentComboHtml(tRec.bestIds)} → 預估 <b>${tRec.bestAcc.toFixed(2)}%</b>（+${tRec.gainAcc.toFixed(2)}%${tRec.canDirectPass ? '，✅ 可直接穩過！' : tRec.savedTP > 0 ? `，省約 ${tRec.savedTP} TP` : ''}） <button class="btn sm sec" data-applytalents="${tRec.padIds.join(',')}" style="padding:1px 7px;font-size:11px;">⚡ 預覽</button></span>`
+        : '';
+      const gSaver = nearIds.has(d.id) ? getBestGrowthTalentForDan(d, steadyPlan) : null;
+      const gSaverLine = gSaver
+        ? `<span style="color:#6ee7b7;">🏷️ 練功改裝省 TP：換上 <b>${gSaver.name}</b> → 穩過花費 <b>${steadyPlan.totalTP} → ${gSaver.newTP} TP</b>（現省 <b>${gSaver.saved} TP</b>！） <button class="btn sm sec" data-applytalents="${[...gSaver.testT,'none','none'].slice(0,3).join(',')}" style="padding:1px 7px;font-size:11px;">⚡ 預覽</button></span>`
+        : '';
       planHtml = `
         <div style="font-size:12px;margin-top:7px;padding:8px 10px;background:rgba(16,185,129,.07);border:1px solid rgba(16,185,129,.25);border-radius:8px;line-height:1.65;">
           ${steadyLine}
           ${hiLine ? '<br>' + hiLine : ''}
           ${periphLine ? '<br>' + periphLine : ''}
+          ${tRecLine ? '<br>' + tRecLine : ''}
+          ${gSaverLine ? '<br>' + gSaverLine : ''}
         </div>
       `;
     }
@@ -2484,7 +2798,10 @@ function renderDanAndHistory() {
           <span>對位有效戰力 <b>${pred.effPower.toFixed(1)}</b> → 預估 <b style="color:var(--cyan);">${pred.acc.toFixed(2)}%</b>（高波動 ~<b>${predHi.acc.toFixed(2)}%</b>）</span>
         </div>
         <div style="font-size:12px;margin-top:6px;padding-top:6px;border-top:1px dashed rgba(255,255,255,.07);">
-          🎯 <b>前三順位最賺</b>：${danTopUp.map((u, idx) => `<span style="color:#34d399;font-weight:600;">#${idx+1} ${u.k} ${u.zh}</span>(${u.from}→${u.to}/${u.cost}TP)`).join(' ▶ ')}
+          🎯 <b>前三順位最賺</b>：${danTopUp.map((u, idx) => {
+            const dt = getActiveDiscountInfo(u.k).label;
+            return `<span style="color:#34d399;font-weight:600;">#${idx+1} ${u.k} ${u.zh}</span>(${u.from}→${u.to}/${u.cost}TP${dt ? ' ' + dt : ''})`;
+          }).join(' ▶ ')}
         </div>
         ${planHtml}
         ${stagesHtml}
@@ -2537,13 +2854,19 @@ function renderDanAndHistory() {
     `;
   }).join('');
 
-  // Calib summary
-  const calib = getCalibOffset() * 100;
+  renderCalibSummary();
+}
+
+function renderCalibSummary() {
+  const el = document.getElementById('calib-summary');
+  if (!el) return;
+  const prof = getCalibProfile();
+  const fmt = (v, n) => `<b>${v >= 0 ? '+' : ''}${(v * 100).toFixed(2)}%</b> <span style="color:var(--muted);">(${n}筆)</span>`;
   document.getElementById('chk-autocalib').checked = !!state.autoCalib;
-  document.getElementById('calib-summary').innerHTML = `
-    已載入實戰樣本：<b>${state.history.length} 筆</b><br>
-    目前自動校準偏移：<b>${calib >= 0 ? '+' : ''}${calib.toFixed(2)}%</b> (a320)<br>
-    <span style="color:var(--muted);">每當你貼入新的 DC 結算，系統會比對實際判定算出的 a320 與預測模型的殘差，自動微調全圖庫預測準度。</span>
+  el.innerHTML = `
+    已載入實戰樣本：<b>${state.history.length} 筆</b> ｜ <b>分情境自動校準（不因切換天賦歪掉）</b>：<br>
+    全域 ${fmt(prof.GLOBAL, prof.counts.GLOBAL)} ｜ LN ${fmt(prof.LN, prof.counts.LN)} ｜ 純Rice ${fmt(prof.RICE, prof.counts.RICE)} ｜ DT ${fmt(prof.DT, prof.counts.DT)} ｜ HR ${fmt(prof.HR, prof.counts.HR)}<br>
+    <span style="color:var(--muted);">每筆實測都會記住當時能力與天賦的快照殘差，並依情境（LN / Rice / DT / HR）各別微調；就算別人的天賦組合與你完全不同，貼進 3～5 場實測就會自動對齊個人體感！</span>
   `;
 }
 
@@ -3013,20 +3336,32 @@ function parseDiscordText(raw, forceOverwrite = false) {
 let _activeTab = 'profile';
 const _dirtyTabs = { profile: true, maps: true, dan: true, ach: true };
 
-function renderTabIfDirty(tab) {
+let _trecTimer = null;
+function renderTabIfDirty(tab, light = false) {
   if (!_dirtyTabs[tab]) return;
   _dirtyTabs[tab] = false;
-  if (tab === 'profile') { renderStatsEditor(); renderTalents(); }
+  if (tab === 'profile') {
+    renderStatsEditor();
+    renderTalents();
+    if (light) {
+      clearTimeout(_trecTimer);
+      _trecTimer = setTimeout(renderTalentRecommender, 180);
+    } else {
+      clearTimeout(_trecTimer);
+      renderTalentRecommender();
+    }
+  }
   else if (tab === 'maps') renderMapsTable();
+  else if (tab === 'import') renderCalibSummary();
   else if (tab === 'dan') renderDanAndHistory();
   else if (tab === 'ach') renderAchievements();
 }
 
-function renderAll() {
+function renderAll(light = false) {
   invalidateMathCaches();
-  _dirtyTabs.profile = _dirtyTabs.maps = _dirtyTabs.dan = _dirtyTabs.ach = true;
+  _dirtyTabs.profile = _dirtyTabs.maps = _dirtyTabs.import = _dirtyTabs.dan = _dirtyTabs.ach = true;
   renderHeader();
-  renderTabIfDirty(_activeTab);
+  renderTabIfDirty(_activeTab, light);
   saveState();
 }
 
@@ -3047,6 +3382,33 @@ document.getElementById('in-gp').addEventListener('change', e => { state.gp = Ma
 document.getElementById('in-tp').addEventListener('change', e => { state.tp = Math.max(0, parseInt(e.target.value, 10) || 0); renderAll(); });
 document.getElementById('in-totalpp').addEventListener('change', e => { state.totalPP = Math.max(0, parseFloat(e.target.value) || 0); renderAll(); });
 document.getElementById('radar-ctx').addEventListener('change', () => renderStatsEditor());
+['trec-slots', 'trec-ppmode'].forEach(id => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('change', () => {
+    renderTalentRecommender();
+    if (_activeTab === 'dan') renderDanAndHistory(); else _dirtyTabs.dan = true;
+  });
+});
+document.getElementById('btn-restore-talents')?.addEventListener('click', () => {
+  if (!window._savedTalentsBackup) return;
+  state.talents = [...window._savedTalentsBackup];
+  window._savedTalentsBackup = null;
+  document.getElementById('btn-restore-talents').style.display = 'none';
+  renderAll();
+  showToast('已還原你原本的天賦配置！');
+});
+document.addEventListener('click', e => {
+  const btn = e.target.closest('[data-applytalents]');
+  if (!btn) return;
+  const ids = btn.dataset.applytalents.split(',').slice(0, 3);
+  while (ids.length < 3) ids.push('none');
+  if (!window._savedTalentsBackup) window._savedTalentsBackup = [...state.talents];
+  state.talents = ids;
+  const rBtn = document.getElementById('btn-restore-talents');
+  if (rBtn) rBtn.style.display = 'inline-flex';
+  renderAll();
+  showToast('⚡ 已模擬套用推薦天賦！可點「還原原天賦」切回');
+});
 
 let _statRaf = null;
 document.getElementById('stats-editor').addEventListener('input', e => {
@@ -3055,7 +3417,7 @@ document.getElementById('stats-editor').addEventListener('input', e => {
   if (!key) return;
   state.stats[key] = Math.min(100, Math.max(1, parseInt(e.target.value, 10) || 1));
   if (_statRaf) cancelAnimationFrame(_statRaf);
-  _statRaf = requestAnimationFrame(() => { _statRaf = null; renderAll(); });
+  _statRaf = requestAnimationFrame(() => { _statRaf = null; renderAll(true); });
 });
 document.getElementById('stats-editor').addEventListener('click', e => {
   const pk = e.target.dataset.pstat, ps = e.target.dataset.pstar;
