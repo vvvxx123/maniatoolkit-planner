@@ -210,17 +210,10 @@ async function handleGetPlayer(request, env, rawId) {
   try {
     await ensureSchema(env.DB);
     const row = await env.DB.prepare(
-      'SELECT id, display_name, pin_hash, pin_salt, state_json, total_pp, ranked_count, ach_done, updated_at FROM players WHERE id = ?'
+      'SELECT id, display_name, state_json, total_pp, ranked_count, ach_done, updated_at FROM players WHERE id = ?'
     ).bind(id).first();
     if (!row) {
       return jsonResp({ ok: true, exists: false, id });
-    }
-    let pinValid = false;
-    const reqPin = String(request.headers.get('X-Pin') || '').trim();
-    const isUnclaimed = row.pin_salt === AUTO_UNCLAIMED_SALT;
-    if (reqPin.length >= 4 && !isUnclaimed) {
-      const checkHash = await hashPin(row.pin_salt, reqPin);
-      pinValid = safeEqual(checkHash, row.pin_hash);
     }
     // Chronological order by original Discord message timestamp (supports scrolling up to backfill history!)
     const qRes = await env.DB.prepare(
@@ -237,8 +230,6 @@ async function handleGetPlayer(request, env, rawId) {
     return jsonResp({
       ok: true,
       exists: true,
-      pinValid,
-      unclaimed: isUnclaimed,
       id: row.id,
       displayName: row.display_name,
       totalPP: Number(row.total_pp || 0),
@@ -296,10 +287,6 @@ async function handleSavePlayer(request, env, rawId) {
   let body;
   try { body = await request.json(); } catch (_) { return jsonResp({ ok: false, error: 'JSON 格式錯誤' }, 400); }
 
-  const pin = String(body?.pin || request.headers.get('X-Pin') || '').trim();
-  if (pin.length < 4 || pin.length > 32) {
-    return jsonResp({ ok: false, error: '請輸入 4–32 字元的個人寫入 PIN 碼' }, 400);
-  }
   const st = body?.state;
   if (!st || typeof st !== 'object' || !st.stats) {
     return jsonResp({ ok: false, error: '缺少有效的玩家狀態資料' }, 400);
@@ -317,33 +304,19 @@ async function handleSavePlayer(request, env, rawId) {
 
   try {
     await ensureSchema(env.DB);
-    const existing = await env.DB.prepare('SELECT pin_hash, pin_salt FROM players WHERE id = ?').bind(id).first();
-    let created = false;
-    let claimed = false;
-    if (!existing) {
-      const salt = randomSaltHex();
-      const hash = await hashPin(salt, pin);
-      await env.DB.prepare(
-        'INSERT INTO players (id, display_name, pin_hash, pin_salt, state_json, total_pp, ranked_count, ach_done, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-      ).bind(id, displayName, hash, salt, stateJson, totalPP, rankedCount, achDone, now).run();
-      created = true;
-    } else if (existing.pin_salt === AUTO_UNCLAIMED_SALT) {
-      // Auto-created by channel collector: first save with 4+ char PIN claims ownership and sets personal PIN!
-      const salt = randomSaltHex();
-      const hash = await hashPin(salt, pin);
-      await env.DB.prepare(
-        'UPDATE players SET display_name = ?, pin_hash = ?, pin_salt = ?, state_json = ?, total_pp = ?, ranked_count = ?, ach_done = ?, updated_at = ? WHERE id = ?'
-      ).bind(displayName, hash, salt, stateJson, totalPP, rankedCount, achDone, now, id).run();
-      claimed = true;
-    } else {
-      const checkHash = await hashPin(existing.pin_salt, pin);
-      if (!safeEqual(checkHash, existing.pin_hash)) {
-        return jsonResp({ ok: false, error: 'PIN 碼錯誤，無法寫入此 ID（檢視仍是公開唯讀）' }, 403);
-      }
-      await env.DB.prepare(
-        'UPDATE players SET display_name = ?, state_json = ?, total_pp = ?, ranked_count = ?, ach_done = ?, updated_at = ? WHERE id = ?'
-      ).bind(displayName, stateJson, totalPP, rankedCount, achDone, now, id).run();
-    }
+    const existing = await env.DB.prepare('SELECT id FROM players WHERE id = ?').bind(id).first();
+    const created = !existing;
+    await env.DB.prepare(`
+      INSERT INTO players (id, display_name, pin_hash, pin_salt, state_json, total_pp, ranked_count, ach_done, updated_at)
+      VALUES (?, ?, 'OPEN', 'OPEN', ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        display_name = excluded.display_name,
+        state_json = excluded.state_json,
+        total_pp = excluded.total_pp,
+        ranked_count = excluded.ranked_count,
+        ach_done = excluded.ach_done,
+        updated_at = excluded.updated_at
+    `).bind(id, displayName, stateJson, totalPP, rankedCount, achDone, now).run();
 
     // Acknowledge specific processed ingest queue seqs (safe even when historical messages arrive later!)
     if (Array.isArray(body?.ackSeqs) && body.ackSeqs.length > 0) {
@@ -383,7 +356,7 @@ async function handleSavePlayer(request, env, rawId) {
       }
     }
 
-    return jsonResp({ ok: true, created, claimed, id, updatedAt: now, sharedUpserts });
+    return jsonResp({ ok: true, created, id, updatedAt: now, sharedUpserts });
   } catch (err) {
     return jsonResp({ ok: false, error: err?.message || 'Save failed' }, 500);
   }
