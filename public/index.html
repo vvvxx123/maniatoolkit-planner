@@ -4277,7 +4277,7 @@ function evaluateAchievement(a) {
     case 'reverse_acc':
       return {
         feas:'NOW',
-        msg:'立即可測！先前 14.43★ +DTHRV2 已打出 200>300>320 但未觸發，代表條件更可能是「Miss > 320」或「50 > 100」或「100 > 200」。找超高星怪獸圖（可先用非 Ranked 免耗次數測試）開 dt hr v2 讓 Miss 壓過 320！',
+        msg:'實測確認非 Ranked 圖不會觸發成就（Graveyard 已打出 Miss > 320 未跳）；推測必須在「Ranked 圖」開 dt hr v2 並挑高 OD（OD 9~10）＋高星讓 Miss 壓過 320（或 50 > 100）。',
         cmd:`${state.cmdPrefix} https://osu.ppy.sh/b/5732935 dt hr v2`
       };
     case 'extreme_skew': {
@@ -4290,15 +4290,15 @@ function evaluateAchievement(a) {
       return { feas:'SOON', msg:'純數字巧合（推測為 133.7 pp / 1337 判定 / 13.37%）；平時刷圖隨緣，或刻意挑 133 pp 上下的低星圖連刷。' };
     case 'err_404':
       return {
-        feas:'NOW',
-        msg:'可刻意控星數賭！條件高度指向準度剛好 40.40%（HTTP 404）。用非 Ranked 超高星圖（不扣小時次數！）開 dt hr v2 找準度落在 38%~44% 的圖連刷賭 40.40%！'
+        feas:'SOON',
+        msg:'推測為準度剛好 40.40%（HTTP 404），且實測發現模擬 UR 封頂 220（OD 8 以下即使 21★ 準度仍卡在 ~60%），且非 Ranked 不觸發成就；需挑高 OD（OD 9~10）超高星 Ranked 圖開 dt hr v2 才有機會壓低到 40% 區間。'
       };
     case 'triple_pair':
       return { feas:'SOON', msg:'高機率是純隨機數字彩蛋（如三項判定同雙數或 88.88%），平常 10 連刷圖順便賭即可。' };
     case 'pure_white':
       return {
         feas:'NOW',
-        msg:'立即可測！1.88★ NM 打出 0 個 200/100/50/Miss 未觸發，推測需要「開 V2」或「一定星數以上（約 3.5★~5★）」。先試著對 4★~5★ 穩圖開 v2 賭 0 個 200/100/50/Miss！',
+        msg:'實測 2% LN 純 Rice 圖 UR (96.8) 遠低於 89% LN 圖 (142.2)，且非 Ranked 不觸發成就；請挑「純 Rice（LN ≤ 5%）、Note 數少」的 3.5★~5★ Ranked 圖開 v2 賭 0 個 200/100/50/Miss！',
         cmd:`${state.cmdPrefix} https://osu.ppy.sh/b/5575808 v2 5`
       };
     case 'triple_luck':
@@ -4363,7 +4363,7 @@ function evaluateAchievement(a) {
     case 'comeback':
       return {
         feas:'NOW',
-        msg:'立即可解！找一張你曾經打爆掉（低分 / 低準度）的圖，改用簡單 Mod（如 ht v2 或 nm）在同一張圖打出高準度直接反超！',
+        msg:'實測非 Ranked 圖（+28% / +338pp）未觸發，代表應限定「Ranked 圖」！找一張你曾打爆掉的 Ranked 圖（如低分／低準度紀錄），改開 ht v2 或 nm 打出高準度大幅反超！',
         cmd:`${state.cmdPrefix} https://osu.ppy.sh/b/4610729 ht v2`
       };
     default:
