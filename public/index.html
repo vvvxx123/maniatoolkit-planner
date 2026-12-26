@@ -1875,8 +1875,19 @@ function predictMap(mapObj, isTenPull = false, useSPP = false) {
   };
 }
 
+function roundHalfToEven(x) {
+  const f = Math.floor(x);
+  const r = x - f;
+  if (r > 0.5 + 1e-12) return f + 1;
+  if (r < 0.5 - 1e-12) return f;
+  return (f % 2 === 0) ? f : f + 1;
+}
+
 function estimateTPCost(lv, statKey = null) {
-  // Quadratic TP upgrade cost model: raw ≈ lv^2 / 160 with talent discounts
+  // Exact bot formula verified 20/20 across Lv.30..85 (single -6% & stacked -6%/-18%):
+  // base = bankerRound((lv + 1)^2 / 160); cost = max(1, floor(base * mult))
+  const nextLv = (Number(lv) || 0) + 1;
+  const base = Math.max(1, roundHalfToEven((nextLv * nextLv) / 160.0));
   let mult = 1.0;
   if (hasTalent('hex')) mult *= 0.94;
   if (statKey) {
@@ -1885,7 +1896,7 @@ function estimateTPCost(lv, statKey = null) {
     if (hasTalent('readstam') && (statKey === 'TECH' || statKey === 'STA')) mult *= 0.82;
     if (hasTalent('accocd') && (statKey === 'ACC' || statKey === 'CON')) mult *= 0.82;
   }
-  return Math.max(1, Math.round(((lv * lv) / 160.0) * mult));
+  return Math.max(1, Math.floor(base * mult + 1e-9));
 }
 
 // ==================== MANIATRACKER MSD-WEIGHTED DAN ENGINE & UPGRADE ADVISOR ====================
