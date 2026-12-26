@@ -922,7 +922,7 @@ function buildDefaultMaps(basePBList) {
 function getDefaultState() {
   const pbMaps = [
       // Preloaded verified 4K Ranked high-Delta maps (clean, no personal PBs)
-      { bid:'5303528', title:'Sakuzyo - Cryptarithm [RE:MASTER]', mod:'DTV2', off:8.62, sun:7.65, len:'1:39', ln:78, core:['CRD','REL'], notes:2600, pbPP:null, pbAcc:null },
+      { bid:'5303528', title:'Sakuzyo - Cryptarithm [RE:MASTER]', mod:'DTV2', off:8.62, sun:7.65, len:'1:39', ln:78, core:['CRD','REL'], notes:3589, pbPP:null, pbAcc:null },
       { bid:'5840795', title:'Raphiiel - AscensiO [IllusiO :: Lament of the Unredeemed]', mod:'HTV2', off:8.43, sun:7.05, len:'11:12', ln:51, core:['CRD','REL'], notes:15383, pbPP:null, pbAcc:null },
       { bid:'5688756', title:'Hexacube - Luminous Memory [Becoming Myself]', mod:'V2', off:8.15, sun:7.07, len:'5:22', ln:55, core:['CRD','REL'], notes:8382, pbPP:null, pbAcc:null },
       { bid:'4094064', title:'Noah feat. Ai Ohsera - Rebirth the end [Denouement]', mod:'HTV2', off:7.82, sun:6.78, len:'17:45', ln:79, core:['CRD','REL'], notes:27055, pbPP:null, pbAcc:null },
@@ -1029,7 +1029,7 @@ function getDefaultState() {
 }
 
 const STORAGE_KEY = 'maniatoolkit_dashboard_pages_v1';
-const MODEL_VER = 13;
+const MODEL_VER = 14;
 let state = loadState();
 // Stamp baseline raw prediction on legacy/stale history entries whenever MODEL_VER bumps so old formula snapshots never bias new predictions
 function ensureHistorySnapshots() {
@@ -1481,11 +1481,13 @@ function rawPredictA320(mapObj, opts = {}) {
 
   const cAvg = (eff[core[0]] + eff[core[1]]) / 2.0;
   const lnRelW = (lnPct >= 25 && !core.includes('REL')) ? 0.08 : 0.0;
-  // 4-player calibrated weights (vvvxx + DarkMage + Rational + HeiKaPi CON/FOC 30 extreme build):
-  // Core 54%, TECH 17%, STA 13%, ACC 8%, FOC 4%, CON 4% (avg MAE 0.55% across all 4 builds!)
-  let effPower = (0.54 - lnRelW) * cAvg + lnRelW * eff.REL + 0.17 * eff.TECH + 0.13 * eff.STA + 0.08 * eff.ACC + 0.04 * eff.FOC + 0.04 * eff.CON;
-  // Shortboard mitigation from Hexagon talent (gameplay axes only: core + TECH + REL on LN; CON/FOC don't trigger shortboard!)
-  let minCore = Math.min(eff[core[0]], eff[core[1]], eff.TECH);
+  // 4-player true-a320 calibrated weights (25 plays across balanced, tech/speed, v2judge, and extreme LN builds):
+  // Dynamic STA by length (<=120s: 6%, 121-359s: 11%, >=360s: 16%) with freed weight in Core (66/61/56%), TECH 12%, ACC 8%, FOC 4%, CON 4%
+  const staW = lenSec <= 120 ? 0.06 : (lenSec >= 360 ? 0.16 : 0.11);
+  const coreW = 1.0 - 0.12 - staW - 0.08 - 0.04 - 0.04;
+  let effPower = (coreW - lnRelW) * cAvg + lnRelW * eff.REL + 0.12 * eff.TECH + staW * eff.STA + 0.08 * eff.ACC + 0.04 * eff.FOC + 0.04 * eff.CON;
+  // Shortboard mitigation from Hexagon talent (map's actual core axes + REL on LN; TECH only penalizes when TECH is core)
+  let minCore = Math.min(eff[core[0]], eff[core[1]]);
   if (lnPct >= 30) minCore = Math.min(minCore, eff.REL);
   const shortboardGap = Math.max(0, cAvg - minCore);
   const shortPen = shortboardGap * (hasTalent('hex') ? 0.09 : 0.12);
@@ -1494,7 +1496,7 @@ function rawPredictA320(mapObj, opts = {}) {
   if (hasTalent('lnwall') && lnPct >= 30) effPower += 2.2;
 
   let lenAdj = 0;
-  if (lenSec <= 120) lenAdj = -0.50;
+  if (lenSec <= 120) lenAdj = -0.50 - (lnPct >= 65 ? 0.80 : 0.0);
   else if (lenSec >= 480) lenAdj = hasTalent('marathon') ? 0.40 : 0.95;
   else if (lenSec >= 300) lenAdj = hasTalent('marathon') ? 0.20 : 0.45;
   if (isDT) lenAdj -= 0.25;
@@ -1502,10 +1504,10 @@ function rawPredictA320(mapObj, opts = {}) {
   const val = calcVal(mapObj.sun, mod);
   const gap = val - effPower + lenAdj;
   const over = Math.max(0, gap - 1.0);
-  let a320 = 0.960 - 0.0038 * gap - 0.00034 * over * over;
+  let a320 = 0.951 - 0.0038 * gap - 0.00022 * over * over;
 
-  // Soft ceiling based on ACC (cross-player calibrated on ACC 50..60: ~98.4% at ACC 51, ~98.8% at ACC 60)
-  const accCeil = Math.min(0.996, 0.988 + (eff.ACC - 63) * 0.00055 + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
+  // Soft ceiling based on ACC (true-a320 calibrated on ACC 45..68; ScoreV2 display adds ~+1.28% on top)
+  const accCeil = Math.min(0.994, 0.978 + (eff.ACC - 63) * 0.00055 + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
   if (a320 > accCeil - 0.015) {
     a320 = accCeil - 0.015 * Math.exp(-(a320 - (accCeil - 0.015)) / 0.015);
   }
@@ -1516,8 +1518,9 @@ function rawPredictA320(mapObj, opts = {}) {
     if (hasTalent('surgeon')) hrAccDrop *= 0.62;
     a320 -= hrAccDrop;
   }
-  // Complete 19-talent mitigation & spread-reduction bonuses (v2judge calibrated on Player 3; other hidden-mitigation talents scaled consistently)
-  if (hasTalent('v2judge') && isV2) a320 += 0.0018;
+  // Complete 19-talent mitigation & spread-reduction bonuses
+  if (hasTalent('v2judge') && isV2) a320 += 0.0015;
+  if (hasTalent('hunter')) a320 += 0.0030;
   if (hasTalent('accocd')) a320 += 0.0018;
   if (hasTalent('shortburst') && lenSec <= 120) a320 += 0.0022;
   if (hasTalent('metro')) a320 += (core.includes('TECH') ? 0.0015 : 0.0028);
