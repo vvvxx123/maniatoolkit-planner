@@ -984,7 +984,7 @@ function getDefaultState() {
       { bid:'5575205', title:'Gardens - Counting Breaths feat. eili [Cycles]', mod:'V2', off:8.66, sun:7.59, len:'5:35', ln:48, core:['CRD','REL'], notes:7000, pbPP:null, pbAcc:null },
       { bid:'5280625', title:'Camellia - magical, very magical world [farewell]', mod:'V2', off:8.59, sun:7.63, len:'4:02', ln:48, core:['CRD','REL'], notes:5500, pbPP:null, pbAcc:null },
       { bid:'4983215', title:'USAO & Kobaryo - WACCA ULTRA DREAM MEGAMIX [FANTASY]', mod:'DTV2', off:8.22, sun:7.63, len:'3:52', ln:18, core:['JACK','SPD'], notes:5000, pbPP:null, pbAcc:null },
-      { bid:'4832317', title:'San-Z - Burning Desires [Arsonist]', mod:'DTV2', off:8.41, sun:7.77, len:'1:31', ln:71, core:['CRD','REL'], notes:2400, pbPP:null, pbAcc:null },
+      { bid:'4832317', title:'San-Z - Burning Desires [Arsonist]', mod:'DTV2', off:8.41, sun:7.77, len:'1:31', ln:71, core:['CRD','TECH'], notes:3083, pbPP:null, pbAcc:null },
       { bid:'5105790', title:'ETIA. - On And On!! feat. Jenga [And Or Nor Not]', mod:'DTV2', off:8.71, sun:7.99, len:'2:38', ln:55, core:['CRD','REL'], notes:4200, pbPP:null, pbAcc:null }
   ];
   return {
@@ -1510,10 +1510,10 @@ function rawPredictA320(mapObj, opts = {}) {
   if (hasTalent('lnwall') && lnPct >= 30) effPower += 2.2;
 
   let lenAdj = 0;
-  if (lenSec <= 120) lenAdj = -1.2;
+  if (lenSec <= 120) lenAdj = -0.50;
   else if (lenSec >= 480) lenAdj = hasTalent('marathon') ? 0.40 : 0.95;
   else if (lenSec >= 300) lenAdj = hasTalent('marathon') ? 0.20 : 0.45;
-  if (isDT) lenAdj -= 0.70;
+  if (isDT) lenAdj -= 0.25;
 
   const val = calcVal(mapObj.sun, mod);
   const gap = val - effPower + lenAdj;
@@ -1599,16 +1599,23 @@ function getCalibProfile() {
         ? h.snapRawA320
         : rawPredictA320({ sun: h.sun, mod: h.mod, lenSec: h.lenSec || 300, ln: h.ln ?? 50, core: h.core || ['CRD', 'REL'] }).a320;
       const diff = realA - refRaw;
-      buckets[ctx].push(diff);
-      if (ctx !== 'HR') buckets.GLOBAL.push(diff);
+      const wRun = Math.min(5, Math.max(1, Number(h.runs) || 1));
+      buckets[ctx].push({ d: diff, w: wRun });
+      if (ctx !== 'HR') buckets.GLOBAL.push({ d: diff, w: wRun });
     }
   });
   const clamp = v => Math.max(-0.035, Math.min(0.035, v));
-  const avg = arr => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+  const avg = arr => {
+    if (!arr.length) return 0;
+    let sw = 0, s = 0;
+    for (const x of arr) { s += x.d * x.w; sw += x.w; }
+    return sw > 0 ? s / sw : 0;
+  };
   const gOff = clamp(avg(buckets.GLOBAL));
   const shrink = (arr, prior) => {
     if (!arr.length) return prior;
-    const w = arr.length / (arr.length + 2.0);
+    const effN = arr.reduce((acc, x) => acc + x.w, 0);
+    const w = effN / (effN + 2.5);
     return clamp(w * avg(arr) + (1 - w) * prior);
   };
   _calibProfileCache = {
@@ -1815,15 +1822,15 @@ function predictMap(mapObj, isTenPull = false) {
   let priorSigma = (0.0022 + Math.max(0, base.gap - 2.0) * 0.00038) * (isDT ? 2.15 : 0.85) * noteScale * conScale;
   if (hasTalent('lnwall') && lnPct >= 30) priorSigma *= 0.88;
 
-  // Empirical per-map adjustment when this exact (bid, mod) already has play history
+  // Empirical per-map adjustment ONLY when >=3 runs exist (prevents a single lucky 1-run PB from inflating mean & double-counting 10-pull!)
   const emp = getMapEmpiricalProfile(mapObj);
   let meanA320 = base.a320 + calib;
   let sigma = priorSigma;
-  if (emp && emp.totalRuns >= 1) {
-    const wEmp = emp.totalRuns / (emp.totalRuns + 1.5);
+  if (emp && emp.totalRuns >= 3) {
+    const wEmp = emp.totalRuns / (emp.totalRuns + 2.0);
     const residual = emp.snapBias != null ? (emp.snapBias - calib) : (emp.meanA320 - meanA320);
     meanA320 += wEmp * residual;
-    if (emp.obsSigma != null && emp.totalRuns >= 2) {
+    if (emp.obsSigma != null) {
       const wVar = (emp.totalRuns - 1.0) / (emp.totalRuns + 2.0);
       sigma = (1.0 - wVar) * priorSigma + wVar * emp.obsSigma;
     }
