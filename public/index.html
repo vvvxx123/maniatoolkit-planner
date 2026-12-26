@@ -3060,7 +3060,8 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
   const panelPPM = raw.match(/模擬總\s*PP[：:]\s*([\d,]+\.\d+)\s*pp/i);
   if (panelPPM) {
     const ppVal = parseFloat(panelPPM[1].replace(/,/g, ''));
-    if (forceOverwrite || ppVal > state.totalPP) {
+    const isAuthPanel = statHits >= 3 && (msgTime === 0 || (state.panelSnapshots || []).filter(s => s.kind === 'stats').every(s => msgTime >= s.time));
+    if (forceOverwrite || isAuthPanel || ppVal > state.totalPP) {
       state.totalPP = ppVal;
       logs.push(`✅ 同步模擬總 PP → <b>${state.totalPP.toFixed(2)} pp</b>`);
       updated++;
@@ -3323,11 +3324,13 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
     return (a.blockGP ?? 0) - (b.blockGP ?? 0);
   });
 
-  // Update totalPP safely (never roll backwards unless forceOverwrite)
+  // Update totalPP safely: authoritative when this play is chronologically the newest, otherwise never roll backwards
   const allTotals = [...raw.matchAll(/總加權\s*([\d,]+\.\d+)\s*pp/g)].map(m => parseFloat(m[1].replace(/,/g, '')));
   if (allTotals.length) {
     const maxTot = Math.max(...allTotals);
-    if (forceOverwrite || maxTot > state.totalPP) {
+    const isNewestPlay = msgTime > 0 && msgTime >= (state.lastPlayMsgTime || 0);
+    if (isNewestPlay) state.lastPlayMsgTime = msgTime;
+    if (forceOverwrite || isNewestPlay || maxTot > state.totalPP) {
       state.totalPP = maxTot;
       logs.push(`✅ 更新模擬總 PP → <b>${state.totalPP.toFixed(2)} pp</b>`);
       updated++;
@@ -3765,11 +3768,12 @@ document.getElementById('file-import-json').addEventListener('change', e => {
   r.readAsText(f);
 });
 document.getElementById('btn-reset-all').addEventListener('click', () => {
-  if (confirm('確定要清空所有個人紀錄並重置為空白初始檔嗎？')) {
+  const who = _cloudLoadedId ? `「${_cloudLoadedId}」（含雲端存檔）` : '本機';
+  if (confirm(`確定要清空 ${who} 的所有個人紀錄並重置為空白初始檔嗎？`)) {
     state = getDefaultState();
     ensureHistorySnapshots();
     renderAll();
-    showToast('已重置為初始檔案！');
+    showToast(`已重置 ${who} 為空白初始檔！`);
   }
 });
 
