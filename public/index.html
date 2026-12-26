@@ -173,7 +173,6 @@
   }
   tr.is-capped td { opacity: .48; }
   .btn.capped-on { background: rgba(245,158,11,.22); border-color: var(--gold); color: #fde68a; }
-  .chart-wrap { width: 100%; overflow-x: auto; }
   .bp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; margin-top: 8px; }
   .bp-chip {
     background: #0d1220; border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font-size: 12px;
@@ -277,7 +276,7 @@
           </h2>
           <div id="talents-box"></div>
           <div class="note" style="margin-top:8px;">
-            💡 切換天賦後，雷達圖、懸崖圖、<b>🗺️ 圖庫</b>、<b>🏆 段位模擬</b>與 <b>TP 打折升級方案</b>都會即時重算！
+            💡 切換天賦後，雷達圖、<b>🗺️ 圖庫</b>、<b>🏆 段位模擬</b>與 <b>TP 打折升級方案</b>都會即時重算！
           </div>
         </div>
 
@@ -298,26 +297,6 @@
           <div id="talent-rec-box" style="font-size:12.5px;line-height:1.65;"></div>
         </div>
       </div>
-    </div>
-
-    <!-- Real-time Valuation vs Accuracy Cliff Chart -->
-    <div class="card">
-      <h2>
-        <span>📉 實測「估值 vs 彩比準度 (a320)」懸崖曲線圖（調數值／外設／天賦即時右移！）</span>
-        <span style="font-size:12px;color:var(--muted);">
-          <span style="color:var(--cyan);">━ 單場預測</span>
-          <span style="color:var(--purple);margin-left:8px;">┄ 10連上限</span>
-          <span style="color:var(--red);margin-left:8px;">┆ 懸崖線</span>
-          <span style="color:var(--green);margin-left:8px;">● NM</span>
-          <span style="color:#38bdf8;margin-left:6px;">● DT</span>
-          <span style="color:#c084fc;margin-left:6px;">● HT</span>
-          <span style="color:var(--red);margin-left:6px;">● HR</span>
-        </span>
-      </h2>
-      <div class="chart-wrap">
-        <svg id="cliff-svg" width="100%" height="260" viewBox="0 0 920 260" preserveAspectRatio="xMidYMid meet"></svg>
-      </div>
-      <div id="cliff-caption" style="font-size:12px;color:var(--muted);margin-top:4px;"></div>
     </div>
   </div>
 
@@ -381,7 +360,7 @@
           支援一次貼上<b>修練狀態面板（最高優先權，直接強制同步總 PP / TP / GP / 成就 / 次數）</b>、<b>多筆結算訊息</b>（不用管先後順序，自動防重複＆自動排序）、<b>修練面板</b>、<b>外設裝備商店</b>、<b>天賦面板</b>與<b>段位挑戰</b>：
           <br>1. 貼入「📋 修練狀態面板」時，不論是否與舊結算混貼，皆<b>以狀態面板為最高基準</b>覆寫最新進度
           <br>2. 自動過濾重複成績；單獨貼舊結算補登 PB 時不倒退總 PP / GP
-          <br>3. 不計分圖（Loved / Graveyard）僅進實測校準與懸崖曲線，不污染 Ranked BP 榜
+          <br>3. 不計分圖（Loved / Graveyard）僅進實測校準，不污染 Ranked BP 榜
         </div>
         <textarea id="import-text" placeholder="直接從 Discord 複製貼上整段結算文字到這裡（順序隨意、重複會自動過濾）...&#10;&#10;支援格式範例：&#10;玩家名稱 [段位]｜Mods: +V2｜8.15★｜RANKED&#10;[Hexacube - Luminous Memory...](https://osu.ppy.sh/b/5688756)&#10;...&#10;難度校準來源：SunnySR(7.07★)（估值 67.7）&#10;&#10;也可以貼上「修練面板」「外設商店」「天賦面板」或「段位挑戰」文字！"></textarea>
         <div class="flex-row" style="margin-top:10px;">
@@ -2448,82 +2427,6 @@ function renderStatsEditor() {
   }
 
   renderRadar(effAll);
-  renderCliffChart();
-}
-
-function renderCliffChart() {
-  const svg = document.getElementById('cliff-svg');
-  if (!svg) return;
-  const W = 920, H = 260, padL = 54, padR = 24, padT = 18, padB = 40;
-  const plotW = W - padL - padR, plotH = H - padT - padB;
-  const minVal = 40, maxVal = 84;
-  const minA = 85, maxA = 100;
-  const xOf = v => padL + ((Math.max(minVal, Math.min(maxVal, v)) - minVal) / (maxVal - minVal)) * plotW;
-  const yOf = a => padT + ((maxA - Math.max(minA, Math.min(maxA, a))) / (maxA - minA)) * plotH;
-
-  let html = '';
-  // Grid Y (accuracy)
-  for (let a = 85; a <= 100; a += 3) {
-    const y = yOf(a).toFixed(1);
-    html += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#1e2942" stroke-width="1"/>`;
-    html += `<text x="${padL - 8}" y="${Number(y) + 4}" text-anchor="end" fill="#8b9bb8" font-size="11">${a}%</text>`;
-  }
-  // Grid X (valuation + SunnySR)
-  for (let v = 45; v <= 80; v += 5) {
-    const x = xOf(v).toFixed(1);
-    const sun = ((v + 8.65) / 10.8).toFixed(1);
-    html += `<line x1="${x}" y1="${padT}" x2="${x}" y2="${H - padB}" stroke="#1e2942" stroke-width="1"/>`;
-    html += `<text x="${x}" y="${H - padB + 15}" text-anchor="middle" fill="#cbd5e1" font-size="11">${v}</text>`;
-    html += `<text x="${x}" y="${H - padB + 29}" text-anchor="middle" fill="#64748b" font-size="10">${sun}★</text>`;
-  }
-  html += `<text x="${padL - 42}" y="${padT + 10}" fill="#8b9bb8" font-size="10">a320</text>`;
-  html += `<text x="${W - padR}" y="${H - 6}" text-anchor="end" fill="#64748b" font-size="10">估值 / 對應 SunnySR</text>`;
-
-  // Build single-run & 10-pull predicted curves synced with current Radar/Talent preview context!
-  const ctxKey = document.getElementById('radar-ctx')?.value || 'V2';
-  const cliffCfg = {
-    V2:        { mod:'V2',   lenSec:300, ln:50, label:'常規 +V2' },
-    RICE:      { mod:'V2',   lenSec:240, ln:0,  label:'純 Rice +V2 (LN 0%)' },
-    DTV2:      { mod:'DTV2', lenSec:100, ln:60, label:'+DTV2 短圖 (≤120s)' },
-    DTV2_LONG: { mod:'DTV2', lenSec:210, ln:50, label:'+DTV2 一般圖' },
-    HTV2:      { mod:'HTV2', lenSec:500, ln:50, label:'+HTV2 長圖' },
-    HRV2:      { mod:'HRV2', lenSec:240, ln:50, label:'+HRV2 嚴判' }
-  }[ctxKey] || { mod:'V2', lenSec:300, ln:50, label:'常規 +V2' };
-
-  const pts1 = [], pts10 = [];
-  let cliffVal = 70;
-  for (let v = minVal; v <= maxVal; v += 0.8) {
-    const sun = (v + 8.65) / 10.8;
-    const p1 = predictMap({ off: sun + 0.8, sun, mod: cliffCfg.mod, lenSec: cliffCfg.lenSec, ln: cliffCfg.ln, core: ['CRD', 'REL'] }, false);
-    const p10 = predictMap({ off: sun + 0.8, sun, mod: cliffCfg.mod, lenSec: cliffCfg.lenSec, ln: cliffCfg.ln, core: ['CRD', 'REL'] }, true);
-    pts1.push(`${xOf(v).toFixed(1)},${yOf(p1.a320 * 100).toFixed(1)}`);
-    pts10.push(`${xOf(v).toFixed(1)},${yOf(p10.a320 * 100).toFixed(1)}`);
-    if (p1.gap <= 5.0) cliffVal = v;
-  }
-  // Cliff vertical marker
-  const cx = xOf(cliffVal).toFixed(1);
-  html += `<line x1="${cx}" y1="${padT}" x2="${cx}" y2="${H - padB}" stroke="#f43f5e" stroke-width="1.5" stroke-dasharray="5,4"/>`;
-  html += `<text x="${Number(cx) + 4}" y="${padT + 13}" fill="#fda4af" font-size="11" font-weight="700">懸崖警戒 ~${cliffVal.toFixed(1)} (${((cliffVal+8.65)/10.8).toFixed(2)}★)</text>`;
-
-  html += `<polyline points="${pts10.join(' ')}" fill="none" stroke="#a855f7" stroke-width="2" stroke-dasharray="6,4" opacity="0.85"/>`;
-  html += `<polyline points="${pts1.join(' ')}" fill="none" stroke="#38bdf8" stroke-width="2.5"/>`;
-
-  // Plot actual history points (uses unbiased mean a320 for multi-run sessions)
-  let shownPts = 0;
-  for (const h of state.history) {
-    const a320 = getHistoryMeanA320(h);
-    if (!a320 || h.val < minVal || h.val > maxVal || a320 * 100 < minA) continue;
-    shownPts++;
-    const x = xOf(h.val).toFixed(1), y = yOf(a320 * 100).toFixed(1);
-    const mod = h.mod.toUpperCase();
-    const col = mod.includes('HR') ? '#f43f5e' : mod.includes('DT') ? '#38bdf8' : mod.includes('HT') ? '#c084fc' : '#10b981';
-    const runInfo = h.runs > 1 ? ` | ${h.runs}場 均${(h.avgAcc ?? h.acc).toFixed(2)}% / 最佳${h.acc.toFixed(2)}%` : ` | 顯示 ${h.acc}%`;
-    const tip = `${h.title} (+${h.mod}) | 估值 ${h.val} | 均a320 ${(a320*100).toFixed(2)}%${runInfo} | ${h.pp} pp`;
-    html += `<circle cx="${x}" cy="${y}" r="4.8" fill="${col}" stroke="#0b0e17" stroke-width="1.5"><title>${tip.replace(/"/g, '&quot;')}</title></circle>`;
-  }
-  svg.innerHTML = html;
-  document.getElementById('cliff-caption').innerHTML =
-    `目前預覽情境：<b>${cliffCfg.label}</b> ｜ 顯示 <b>${shownPts} 筆</b>有效區間實測點（滑鼠移到圓點看詳情）。目前安全估值上限約 <b>${cliffVal.toFixed(1)}</b>（SunnySR <b>${((cliffVal+8.65)/10.8).toFixed(2)}★</b>）；切換上方情境、調整能力或天賦時曲線會即時連動！`;
 }
 
 function renderRadar(effAll) {
@@ -3245,7 +3148,7 @@ function parseDiscordText(raw, forceOverwrite = false) {
     });
 
     if (!item.ranked) {
-      logs.push(`🧪 已記錄不計分圖 <b>${item.title} (${item.status})</b> ${item.acc.toFixed(2)}%（已納入懸崖曲線與校準，不計入 Ranked BP 榜）`);
+      logs.push(`🧪 已記錄不計分圖 <b>${item.title} (${item.status})</b> ${item.acc.toFixed(2)}%（已納入實測校準，不計入 Ranked BP 榜）`);
     } else if (existing) {
       existing.off = item.off;
       existing.sun = item.sun;
