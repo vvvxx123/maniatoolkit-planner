@@ -1946,8 +1946,13 @@ function predictDan(d, isHighRoll = false, statOverride = null, periphOverride =
   const gap = val - effPower + lenPen + odPen;
   const over = Math.min(16.0, Math.max(0, gap - 1.0));
   const tail = Math.max(0, gap - 17.0);
-  let a320 = 0.964 - 0.0039 * gap - 0.00027 * over * over - 0.0022 * tail;
-  if (hasTalent('v2judge') && d.isLN) a320 += 0.0018;
+  let a320 = 0.957 - 0.0038 * gap - 0.00021 * over * over - 0.0027 * tail;
+  const accCeil = Math.min(0.994, 0.978 + (eff.ACC - 63) * 0.00055 + (hasTalent('v2judge') && d.isLN ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
+  if (a320 > accCeil - 0.015) {
+    a320 = accCeil - 0.015 * Math.exp(-(a320 - (accCeil - 0.015)) / 0.015);
+  }
+  if (hasTalent('v2judge') && d.isLN) a320 += 0.0015;
+  if (hasTalent('hunter')) a320 += 0.0020;
   if (hasTalent('accocd')) a320 += 0.0018;
   if (hasTalent('metro')) a320 += (d.isLN ? 0.0015 : 0.0026);
   if (hasTalent('reader')) a320 += (d.isLN ? 0.0015 : 0.0032);
