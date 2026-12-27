@@ -203,7 +203,7 @@
     <div class="brand">
       <h1>🎹 ManiaToolkit 4K 實時刷分＆數值儀表板</h1>
       <div class="sub" id="hdr-sub">
-        本機運算 ＋ Cloudflare D1 共同雲端庫（依個人 ID 分開，自由切換與調整，頻道掃描自動同步） ｜ SunnySR 估值式、w=320 PP 公式與自動校準
+        Cloudflare D1 共同雲端庫（依玩家 ID 分開，自動同步） ｜ SunnySR 估值式、w=320 PP 公式與實測自動校準
       </div>
     </div>
     <div class="kpi-row">
@@ -310,7 +310,8 @@
             <span>✨ 實時天賦推薦（刷 PP 最高／攻克段位／省 TP）</span>
             <span class="flex-row" style="gap:6px;">
               <select id="trec-slots" style="padding:3px 6px;font-size:11.5px;">
-                <option value="2">2 格（雙10段）</option>
+                <option value="1">1 格（初期）</option>
+                <option value="2" selected>2 格（雙10段）</option>
                 <option value="3">3 格（雙15段）</option>
               </select>
               <select id="trec-ppmode" style="padding:3px 6px;font-size:11.5px;">
@@ -350,8 +351,6 @@
           <option value="ALL_INC">全部（含已封頂）</option>
         </select>
         <span id="filter-count" style="font-size:12px;color:var(--muted);"></span>
-        <span class="spacer"></span>
-        <button class="btn sm sec" id="btn-export-quick">💾 匯出備份</button>
       </div>
       <div id="fetch-status" class="note" style="display:none;margin-bottom:10px;"></div>
       <div class="tbl-wrap">
@@ -436,18 +435,16 @@
         <div id="dan-box"></div>
       </div>
       <div class="card">
-        <h2>💾 資料備份與還原（localStorage + JSON）</h2>
+        <h2>💾 D1 雲端資料庫備份與還原</h2>
         <div class="note">
-          你的所有修改、紀錄與新圖都會自動儲存在本機瀏覽器 <code>localStorage</code>；若要換電腦或存檔，可以匯出 JSON 檔案。
+          所有玩家數據、段位與共用圖譜皆統一存於 <b>Cloudflare D1 共同雲端資料庫</b>並自動同步；下方可一鍵匯出整個資料庫備份，匯入時後台會自動辨識「全庫備份」或「單人 JSON」並安全合併還原（不會刪除既有資料）。
         </div>
         <div class="flex-row" style="margin-top:12px;">
-          <button class="btn" id="btn-export-json">⬇️ 匯出 JSON 備份</button>
+          <button class="btn" id="btn-export-json">⬇️ 匯出 D1 完整備份</button>
           <label class="btn sec" style="cursor:pointer;">
-            ⬆️ 匯入 JSON 備份
+            ⬆️ 匯入備份還原
             <input type="file" id="file-import-json" accept=".json" style="display:none;" />
           </label>
-          <button class="btn sec" id="btn-dedupe">🧹 清理重複資料</button>
-          <button class="btn danger" id="btn-reset-all">↺ 重置為空白初始檔</button>
         </div>
       </div>
     </div>
@@ -1025,6 +1022,7 @@ function getDefaultState() {
     ],
     maps: buildDefaultMaps(pbMaps),
     panelSnapshots: [],
+    statUpdatedAt: {},
     history: []
   };
 }
@@ -1487,6 +1485,7 @@ function mergeLoadedState(parsed) {
   }
   if (!Array.isArray(merged.unlockedAchs)) merged.unlockedAchs = [];
   if (!Array.isArray(merged.panelSnapshots)) merged.panelSnapshots = [];
+  if (!merged.statUpdatedAt || typeof merged.statUpdatedAt !== 'object') merged.statUpdatedAt = {};
   dedupeState(merged);
   return merged;
 }
@@ -1652,7 +1651,7 @@ function rawPredictA320(mapObj, opts = {}) {
   }
   // Complete 19-talent mitigation & spread-reduction bonuses
   if (hasTalent('v2judge') && isV2) a320 += 0.0015;
-  if (hasTalent('hunter')) a320 += 0.0030;
+  if (hasTalent('hunter')) a320 += 0.0018;
   if (hasTalent('accocd')) a320 += 0.0018;
   if (hasTalent('shortburst') && lenSec <= 120) a320 += 0.0022;
   if (hasTalent('metro')) a320 += (core.includes('TECH') ? 0.0015 : 0.0028);
@@ -1940,14 +1939,14 @@ function predictMap(mapObj, isTenPull = false) {
   const lenSec = mapObj.lenSec != null ? mapObj.lenSec : parseLenSec(mapObj.len);
   const eff = getEffectiveStats({ isV2, isDT, isHR, lenSec, lnPct }).withTalent;
 
-  // Dynamic single-run sigma empirically locked by Zero-Risk 5x (short V2 0.44%), SEV-26 7x (long V2 0.32%), TESHiKANi/Masshiro (DTV2 ~1.0%)
+  // Dynamic single-run sigma calibrated by Zero-Risk 5x (0.44%), SEV-26 7x (0.32%), Cryptarithm 10x (0.89% at CON 64.5) & high-acc ceiling compression
   const noteScale = Math.min(1.45, Math.max(0.65, Math.sqrt(5000.0 / Math.max(1500.0, notes))));
-  const conScale = Math.max(0.70, 1.0 - (eff.CON - 65) * 0.008);
+  const conScale = Math.max(0.75, Math.min(1.18, 1.0 - (eff.CON - 65) * 0.006));
   let priorSigma = (0.0022 + Math.max(0, base.gap - 2.0) * 0.00038) * (isDT ? 2.15 : 0.85) * noteScale * conScale;
   if (hasTalent('lnwall') && lnPct >= 30) priorSigma *= 0.88;
 
   // Asymmetric per-map empirical calibration:
-  // - Negative residual (map is harder/trappier than model, e.g. SEV-26 / magical / Becoming Myself): apply immediately from >=1 run
+  // - Negative residual (map is harder/trappier than model): apply immediately from >=1 run
   // - Positive residual (could be a single lucky high-roll PB): require >=3 runs so 1-run PB never double-counts with 10-pull!
   const emp = getMapEmpiricalProfile(mapObj);
   let meanA320 = base.a320 + calib;
@@ -1968,8 +1967,10 @@ function predictMap(mapObj, isTenPull = false) {
   }
   meanA320 = Math.max(0.55, Math.min(0.996, meanA320));
 
-  // 10-pull expected best-of-10 upside (1.54σ × hunter +25% positive luck) & bigheart -50% negative luck
-  const rollBoost = Math.min(0.022, sigma * 1.54 * (hasTalent('hunter') ? 1.25 : 1.0));
+  // Ceiling-compressed 10-pull upside: narrows smoothly as meanA320 approaches accCeil (matches 98.3% +0.36% vs 95.1% +1.17%)
+  const accCeil = Math.min(0.994, 0.978 + (eff.ACC - 63) * 0.00055 + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
+  const headroomScale = Math.max(0.24, Math.min(1.0, (accCeil - meanA320 + 0.004) / 0.036));
+  const rollBoost = Math.min(0.020, sigma * 1.54 * headroomScale * (hasTalent('hunter') ? 1.25 : 1.0));
   const negMult = hasTalent('bigheart') ? 0.60 : 1.20;
   const a320 = Math.max(0.55, Math.min(0.997, meanA320 + (isTenPull ? rollBoost : 0)));
   const a320Low = Math.max(0.55, meanA320 - sigma * negMult);
@@ -2289,15 +2290,16 @@ function formatTalentComboHtml(ids) {
   return ids.filter(id => id && id !== 'none').map(id => `<b>${TALENT_MAP[id]?.name || id}</b>`).join(' ＋ ');
 }
 
-function getBestGrowthTalentForDan(d, basePlan) {
+function getBestGrowthTalentForDan(d, basePlan, maxSlots = 2) {
   if (!basePlan || basePlan.alreadyPass || !basePlan.reachable || basePlan.totalTP < 40) return null;
   const growthIds = ['readstam', 'lnblood', 'fastkey', 'accocd', 'hex'];
-  const cur = activeTalents();
+  const cur = activeTalents().slice(0, maxSlots);
   let best = null;
   for (const gid of growthIds) {
     if (cur.includes(gid)) continue;
-    // Test adding gid (or swapping out a non-discount slot if already 3 equipped)
-    const testT = cur.length < 3 ? [...cur, gid] : [cur[0], cur[1], gid];
+    const testT = maxSlots <= 1
+      ? [gid]
+      : (cur.length < maxSlots ? [...cur, gid] : [...cur.slice(0, maxSlots - 1), gid]);
     const alt = withTalents(testT, () => computeCheapestDanPlan(d, false));
     if (!alt.reachable) continue;
     const saved = basePlan.totalTP - alt.totalTP;
@@ -2434,7 +2436,7 @@ function renderTalentRecommender() {
   for (const d of targets) {
     const rec = recommendTalentsForDan(d, maxSlots);
     const curPlan = computeCheapestDanPlan(d, false);
-    const growthBest = getBestGrowthTalentForDan(d, curPlan);
+    const growthBest = getBestGrowthTalentForDan(d, curPlan, maxSlots);
     const icon = d.isLN ? '🌊' : '🗡️';
     const passTag = rec.canDirectPass
       ? `<span class="badge b-t0" style="font-size:10.5px;">可直接穩過！</span>`
@@ -2487,17 +2489,9 @@ function renderHeader() {
   document.getElementById('map-count').textContent = state.maps.length;
   const achBadgeEl = document.getElementById('ach-count');
   if (achBadgeEl) achBadgeEl.textContent = `${state.achDone || 0}/${state.achTotal || 73}`;
-  const subParts = [];
-  if (state.rankedCount) subParts.push(`已打 ${state.rankedCount} 張 Ranked 4K`);
-  if (state.achDone != null) subParts.push(`成就 ${state.achDone}/${state.achTotal || 73}`);
-  if (state.dailyTP) subParts.push(`今日 TP ${state.dailyTP}`);
-  if (state.remPlay) subParts.push(`遊玩次數 ${state.remPlay}`);
-  if (state.remDan) subParts.push(`段位次數 ${state.remDan}`);
   const subEl = document.getElementById('hdr-sub');
   if (subEl) {
-    subEl.textContent = subParts.length
-      ? `${subParts.join(' ｜ ')} ｜ 瀏覽器端實時運算`
-      : '純瀏覽器端實時運算（資料僅存於各自本機） ｜ 內建已驗證 SunnySR 估值式、w=320 PP 公式、HR ×1.08 損益分析與自動實測校準';
+    subEl.textContent = 'Cloudflare D1 共同雲端庫（依玩家 ID 分開，自動同步） ｜ SunnySR 估值式、w=320 PP 公式與實測自動校準';
   }
 }
 
@@ -2752,7 +2746,6 @@ function renderMapsTable() {
           ${hasRealId ? `<button class="btn sm sec" data-copy="${cmd.replace(/"/g,'&quot;')}" title="複製這張圖的遊玩指令">指令</button>` : ''}
           <button class="btn sm sec" data-copy="${url}" title="${hasRealId ? '複製譜面連結' : '複製搜尋連結'}">${hasRealId ? '連結' : '搜尋'}</button>
           <button class="btn sm sec ${m.capped ? 'capped-on' : ''}" data-capmap="${idx}" title="${m.capped ? '解除封頂' : '標記已封頂隱藏'}">${m.capped ? '已封' : '封頂'}</button>
-          <button class="btn sm danger" data-delmap="${idx}" title="移除">✕</button>
         </td>
       </tr>
     `;
@@ -2837,7 +2830,7 @@ function renderDanAndHistory() {
       const tRecLine = (tRec && tRec.gainAcc > 0.08)
         ? `<span style="color:#c4b5fd;">🧬 攻克此段位最強天賦（${danSlotCount}格）：${formatTalentComboHtml(tRec.bestIds)} → 預估 <b>${tRec.bestAcc.toFixed(2)}%</b>（+${tRec.gainAcc.toFixed(2)}%${tRec.canDirectPass ? '，✅ 可直接穩過！' : tRec.savedTP > 0 ? `，省約 ${tRec.savedTP} TP` : ''}） <button class="btn sm sec" data-applytalents="${tRec.padIds.join(',')}" style="padding:1px 7px;font-size:11px;">⚡ 預覽</button></span>`
         : '';
-      const gSaver = nearIds.has(d.id) ? getBestGrowthTalentForDan(d, steadyPlan) : null;
+      const gSaver = nearIds.has(d.id) ? getBestGrowthTalentForDan(d, steadyPlan, danSlotCount) : null;
       const gSaverLine = gSaver
         ? `<span style="color:#6ee7b7;">🏷️ 練功改裝省 TP：換上 <b>${gSaver.name}</b> → 穩過花費 <b>${steadyPlan.totalTP} → ${gSaver.newTP} TP</b>（現省 <b>${gSaver.saved} TP</b>！） <button class="btn sm sec" data-applytalents="${[...gSaver.testT,'none','none'].slice(0,3).join(',')}" style="padding:1px 7px;font-size:11px;">⚡ 預覽</button></span>`
         : '';
@@ -2884,9 +2877,10 @@ function renderDanAndHistory() {
     `;
   }).join('');
 
-  // Top BP weighted list
+  // Top BP weighted list (with folded rankedCount info from header)
   const bp = buildBPProfile();
-  document.getElementById('bp-meta').textContent = `已追蹤 ${bp.tracked.length} 張不重複譜面（加權 ${bp.trackedWeighted.toFixed(1)} pp ｜ 未登錄尾端均估 ~${bp.tailAvg.toFixed(0)} pp）`;
+  const rkInfo = state.rankedCount ? `（共已打 ${state.rankedCount} 張 Ranked 4K）` : '';
+  document.getElementById('bp-meta').textContent = `已追蹤 ${bp.tracked.length} 張不重複譜面${rkInfo} ｜ 加權 ${bp.trackedWeighted.toFixed(1)} pp ｜ 未登錄尾端均估 ~${bp.tailAvg.toFixed(0)} pp`;
   document.getElementById('bp-list').innerHTML = bp.tracked.slice(0, 20).map((b, i) => {
     const w = Math.pow(0.95, i);
     const shortTitle = b.title.length > 24 ? b.title.slice(0, 23) + '…' : b.title;
@@ -3036,13 +3030,20 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
   }
   if (statHits >= 3) {
     state.statsAnchored = true;
+    if (!state.statUpdatedAt || typeof state.statUpdatedAt !== 'object') state.statUpdatedAt = {};
     const isLatestStats = upsertPanelSnapshot('stats', msgTime, {
       stats: { ...parsedStats },
       talents: parsedInlineTalents ? [...parsedInlineTalents] : [...state.talents]
     });
     if (isLatestStats) {
       for (const k of Object.keys(parsedStats)) {
-        if (forceOverwrite || msgTime > 0 || parsedStats[k] > state.stats[k]) state.stats[k] = parsedStats[k];
+        const lastAxisTs = Number(state.statUpdatedAt[k] || 0);
+        // Never let an older !修練 panel overwrite a newer bottleneck Lv.N from a play/dan result!
+        const axisNewerFromPlay = msgTime > 0 && lastAxisTs > msgTime;
+        if (!axisNewerFromPlay && (forceOverwrite || msgTime > 0 || parsedStats[k] > state.stats[k])) {
+          state.stats[k] = parsedStats[k];
+          if (msgTime > 0) state.statUpdatedAt[k] = msgTime;
+        }
       }
       if (parsedInlineTalents) state.talents = [...parsedInlineTalents];
     }
@@ -3160,6 +3161,32 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
     const thrM = blk.match(/門檻\s*([\d.]+)%/);
     const targetAcc = thrM ? parseFloat(thrM[1]) : (danName.includes('LN') ? 97.0 : 96.0);
     const bidM = blk.match(/osu\.ppy\.sh\/(?:b|beatmapsets\/\d+#mania)\/(\d+)/);
+    // Also prioritize updating training stat from Dan challenge bottleneck advice (e.g. 建議補強：Technical（技術）（Lv.60）)
+    const danAdvM = blk.match(/建議補強[：:]\s*([^\n•]+)/);
+    if (danAdvM) {
+      const dAxis = mapSkillName(danAdvM[1]);
+      const dLvM = danAdvM[1].match(/Lv\.(\d+)/i);
+      if (dAxis && dLvM) {
+        const dLv = parseInt(dLvM[1], 10);
+        if (dLv >= 1 && dLv <= 100) {
+          if (!state.statUpdatedAt || typeof state.statUpdatedAt !== 'object') state.statUpdatedAt = {};
+          const prevTs = Number(state.statUpdatedAt[dAxis] || 0);
+          if (msgTime === 0 || msgTime >= prevTs) {
+            if (state.stats[dAxis] !== dLv) {
+              state.stats[dAxis] = dLv;
+              logs.push(`🎯 依段位瓶頸優先更新 <b>${dAxis}</b> → <b>Lv.${dLv}</b>`);
+              updated++;
+            }
+            if (msgTime > 0) state.statUpdatedAt[dAxis] = msgTime;
+            const sSnaps = (state.panelSnapshots || []).filter(s => s.kind === 'stats' && s.stats);
+            if (sSnaps.length) {
+              const latestS = sSnaps[sSnaps.length - 1];
+              if (msgTime === 0 || msgTime >= latestS.time) latestS.stats[dAxis] = dLv;
+            }
+          }
+        }
+      }
+    }
     const bid = bidM ? bidM[1] : '';
     const sunM = blk.match(/SunnySR\(([\d.]+)★\)/);
     const sunny = sunM ? parseFloat(sunM[1]) : 7.5;
@@ -3400,20 +3427,34 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
       continue;
     }
 
-    // Detect per-play stat hint ("建議補強：Release（放鍵／LN）（Lv.60）") to guard calibration against unknown/drifted stats!
+    // Prioritize updating training stat from play bottleneck advice ("建議補強：Release（放鍵／LN）（Lv.60）")!
     let calibSkip = !isStatsAnchored();
     const advLvM = item.advice && item.advice.match(/Lv\.(\d+)/i);
     const advAxis = item.advice ? mapSkillName(item.advice) : null;
     if (advAxis && advLvM) {
       const advLv = parseInt(advLvM[1], 10);
       if (advLv >= 1 && advLv <= 100) {
+        if (!state.statUpdatedAt || typeof state.statUpdatedAt !== 'object') state.statUpdatedAt = {};
         const curLv = Number(state.stats[advAxis]) || 30;
-        if (!calibSkip && Math.abs(advLv - curLv) >= 2) {
-          // Player upgraded (or this is an older score) since last !修練 panel -> skip calibration so offset stays clean
+        const prevTs = Number(state.statUpdatedAt[advAxis] || 0);
+        const isNewerAdvice = msgTime === 0 || msgTime >= prevTs;
+        if (!calibSkip && Math.abs(advLv - curLv) >= 2 && !isNewerAdvice) {
           calibSkip = true;
         }
-        if (isStatsAnchored() && advLv > curLv) {
-          state.stats[advAxis] = advLv;
+        if (isNewerAdvice) {
+          if (state.stats[advAxis] !== advLv) {
+            state.stats[advAxis] = advLv;
+            logs.push(`🎯 依結算瓶頸優先更新 <b>${advAxis}</b> → <b>Lv.${advLv}</b>`);
+          }
+          if (msgTime > 0) state.statUpdatedAt[advAxis] = msgTime;
+          // Also keep newest stats snapshot aligned with bottleneck priority
+          const sSnaps = (state.panelSnapshots || []).filter(s => s.kind === 'stats' && s.stats);
+          if (sSnaps.length) {
+            const latestS = sSnaps[sSnaps.length - 1];
+            if (msgTime === 0 || msgTime >= latestS.time) {
+              latestS.stats[advAxis] = advLv;
+            }
+          }
         }
       }
     }
@@ -3687,12 +3728,6 @@ document.getElementById('maps-tbody').addEventListener('click', e => {
     }
     return;
   }
-  const del = e.target.dataset.delmap;
-  if (del != null) {
-    state.maps.splice(parseInt(del, 10), 1);
-    renderAll();
-    showToast('已從圖庫移除');
-  }
 });
 
 // Import parser
@@ -3710,11 +3745,6 @@ document.getElementById('btn-parse').addEventListener('click', () => {
     showToast(updated > 0 ? `成功更新 ${updated} 筆（略過 ${skippedDup} 筆重複）` : `全部 ${skippedDup} 筆皆為重複，已自動略過！`);
     if (updated > 0 && typeof scheduleCloudAutoSave === 'function') scheduleCloudAutoSave();
   }
-});
-document.getElementById('btn-dedupe').addEventListener('click', () => {
-  const { removedHist, removedMaps } = dedupeState(state);
-  renderAll();
-  showToast(removedHist + removedMaps > 0 ? `已清理 ${removedHist} 筆重複紀錄、${removedMaps} 張重複圖！` : '目前沒有任何重複資料！');
 });
 document.getElementById('btn-clear-import').addEventListener('click', () => {
   document.getElementById('import-text').value = '';
@@ -3740,41 +3770,74 @@ document.getElementById('dan-box').addEventListener('change', e => {
   showToast(checked ? `已標記 ${target.name}（含以下段位）為已通關！` : `已取消 ${target.name} 的通關標記`);
 });
 
-// Export / Import / Reset
-function exportJSON() {
-  const blob = new Blob([JSON.stringify(state, null, 2)], { type:'application/json' });
+// Export / Import (Auto-handles full D1 database backup & restore; zero destructive delete buttons!)
+async function exportJSON() {
+  const today = new Date().toISOString().slice(0, 10);
+  if (_cloudConfigured) {
+    try {
+      showToast('📦 正在打包整個 D1 資料庫備份...');
+      const r = await fetch('/api/export-all');
+      const j = await r.json();
+      if (j.ok && j.type === 'mtk_d1_full_backup') {
+        const blob = new Blob([JSON.stringify(j, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `maniatoolkit-d1-full-${today}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+        showToast(`✅ 已匯出全 D1 備份（${j.counts.players} 位玩家 / ${j.counts.sharedMaps} 共用圖）`);
+        return;
+      }
+    } catch (_) {}
+  }
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `maniatoolkit-backup-${new Date().toISOString().slice(0,10)}.json`;
+  const tag = _cloudLoadedId ? _cloudLoadedId.replace(/[^a-zA-Z0-9\u4e00-\u9fff_-]/g, '_') : 'local';
+  a.download = `maniatoolkit-${tag}-${today}.json`;
   a.click();
-  showToast('已下載 JSON 備份！');
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  showToast('已下載本機 JSON 備份！');
 }
 document.getElementById('btn-export-json').addEventListener('click', exportJSON);
-document.getElementById('btn-export-quick').addEventListener('click', exportJSON);
 document.getElementById('file-import-json').addEventListener('change', e => {
   const f = e.target.files[0];
   if (!f) return;
   const r = new FileReader();
-  r.onload = () => {
+  r.onload = async () => {
     try {
-      state = mergeLoadedState(JSON.parse(r.result));
-      ensureHistorySnapshots();
-      renderAll();
-      showToast('已成功還原 JSON 備份（已自動合併最新段位與圖庫）！');
+      const parsed = JSON.parse(r.result);
+      if (parsed && parsed.type === 'mtk_d1_full_backup') {
+        if (!_cloudConfigured) {
+          alert('目前未連線到 D1 資料庫，無法還原全庫備份。');
+          return;
+        }
+        const pCnt = Array.isArray(parsed.players) ? parsed.players.length : 0;
+        const mCnt = Array.isArray(parsed.sharedMaps) ? parsed.sharedMaps.length : 0;
+        if (!confirm(`偵測到「全 D1 資料庫備份」（含 ${pCnt} 位玩家、${mCnt} 張共用圖）。確定合併還原回雲端 D1 嗎？`)) return;
+        const resp = await fetch('/api/import-all', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(parsed)
+        });
+        const j = await resp.json();
+        if (!j.ok) { alert('還原失敗：' + (j.error || '未知錯誤')); return; }
+        await refreshCloudRoster();
+        if (_cloudLoadedId) await loadCloudPlayer(_cloudLoadedId, { silent: true });
+        showToast(`✅ 全 D1 備份還原完成（${j.restored.players} 位玩家 / ${j.restored.sharedMaps} 張共用圖）！`);
+      } else {
+        state = mergeLoadedState(parsed);
+        ensureHistorySnapshots();
+        renderAll();
+        showToast('已成功還原單人 JSON 備份並自動同步至雲端！');
+      }
     } catch (err) {
       alert('JSON 格式錯誤：' + err.message);
+    } finally {
+      e.target.value = '';
     }
   };
   r.readAsText(f);
-});
-document.getElementById('btn-reset-all').addEventListener('click', () => {
-  const who = _cloudLoadedId ? `「${_cloudLoadedId}」（含雲端存檔）` : '本機';
-  if (confirm(`確定要清空 ${who} 的所有個人紀錄並重置為空白初始檔嗎？`)) {
-    state = getDefaultState();
-    ensureHistorySnapshots();
-    renderAll();
-    showToast(`已重置 ${who} 為空白初始檔！`);
-  }
 });
 
 // ==================== ONE-CLICK MANIAFARMER LIVE FETCHER ====================

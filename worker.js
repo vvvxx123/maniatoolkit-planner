@@ -664,6 +664,195 @@ async function handleIngestChannel(request, env) {
   }
 }
 
+async function handleExportAll(env) {
+  const errResp = requireDB(env);
+  if (errResp) return errResp;
+  try {
+    await ensureSchema(env.DB);
+    const [pRes, qRes, aRes, mRes] = await Promise.all([
+      env.DB.prepare('SELECT id, display_name, state_json, total_pp, ranked_count, ach_done, updated_at FROM players ORDER BY total_pp DESC, updated_at DESC').all(),
+      env.DB.prepare('SELECT player_id, msg_hash, raw_text, msg_time, created_at FROM ingest_queue ORDER BY seq ASC LIMIT 5000').all(),
+      env.DB.prepare('SELECT alias, target_id, updated_at FROM player_aliases ORDER BY alias ASC').all(),
+      env.DB.prepare('SELECT map_key, bid, mod, title, off_sr, sun_sr, len_str, ln_pct, core1, core2, notes, samples, updated_at FROM shared_maps ORDER BY updated_at DESC LIMIT 1000').all()
+    ]);
+    const players = (pRes.results || []).map(r => {
+      let st = {};
+      try { st = JSON.parse(r.state_json || '{}'); } catch (_) { st = {}; }
+      return {
+        id: r.id,
+        displayName: r.display_name,
+        totalPP: Number(r.total_pp || 0),
+        rankedCount: Number(r.ranked_count || 0),
+        achDone: Number(r.ach_done || 0),
+        updatedAt: Number(r.updated_at || 0),
+        state: st
+      };
+    });
+    const ingestQueue = (qRes.results || []).map(q => ({
+      playerId: q.player_id,
+      msgHash: q.msg_hash,
+      rawText: q.raw_text,
+      msgTime: Number(q.msg_time || 0),
+      createdAt: Number(q.created_at || 0)
+    }));
+    const aliases = (aRes.results || []).map(a => ({
+      alias: a.alias,
+      targetId: a.target_id,
+      updatedAt: Number(a.updated_at || 0)
+    }));
+    const sharedMaps = (mRes.results || []).map(m => ({
+      mapKey: m.map_key,
+      bid: m.bid,
+      mod: m.mod,
+      title: m.title,
+      offSr: Number(m.off_sr || 0),
+      sunSr: Number(m.sun_sr || 0),
+      lenStr: m.len_str || '3:00',
+      lnPct: Number(m.ln_pct ?? 50),
+      core1: m.core1 || 'CRD',
+      core2: m.core2 || 'REL',
+      notes: Number(m.notes || 0),
+      samples: Number(m.samples || 1),
+      updatedAt: Number(m.updated_at || 0)
+    }));
+    return jsonResp({
+      ok: true,
+      type: 'mtk_d1_full_backup',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      counts: {
+        players: players.length,
+        ingestQueue: ingestQueue.length,
+        aliases: aliases.length,
+        sharedMaps: sharedMaps.length
+      },
+      players,
+      ingestQueue,
+      aliases,
+      sharedMaps
+    });
+  } catch (err) {
+    return jsonResp({ ok: false, error: err?.message || 'Export failed' }, 500);
+  }
+}
+
+async function handleImportAll(request, env) {
+  const errResp = requireDB(env);
+  if (errResp) return errResp;
+  let body;
+  try { body = await request.json(); } catch (_) { return jsonResp({ ok: false, error: 'JSON 格式錯誤' }, 400); }
+  if (!body || body.type !== 'mtk_d1_full_backup') {
+    return jsonResp({ ok: false, error: '非有效的 D1 全庫備份檔案格式' }, 400);
+  }
+
+  const now = Date.now();
+  let pCount = 0, aCount = 0, mCount = 0, qCount = 0;
+
+  try {
+    await ensureSchema(env.DB);
+    const runChunked = async (stmts) => {
+      for (let i = 0; i < stmts.length; i += 40) {
+        await env.DB.batch(stmts.slice(i, i + 40));
+      }
+    };
+
+    if (Array.isArray(body.players) && body.players.length) {
+      const stmts = [];
+      for (const p of body.players.slice(0, 300)) {
+        const id = normalizePlayerId(p?.id);
+        if (!id) continue;
+        const stObj = (p.state && typeof p.state === 'object') ? p.state : {};
+        const stJson = JSON.stringify(stObj);
+        if (stJson.length > 1500000) continue;
+        const dn = String(p.displayName || id).trim().slice(0, 32) || id;
+        const tpp = Number(p.totalPP ?? stObj.totalPP ?? 0) || 0;
+        const rk = Number(p.rankedCount ?? stObj.rankedCount ?? 0) || 0;
+        const ach = Number(p.achDone ?? stObj.achDone ?? 0) || 0;
+        const upd = Number(p.updatedAt || now) || now;
+        stmts.push(
+          env.DB.prepare(`
+            INSERT INTO players (id, display_name, pin_hash, pin_salt, state_json, total_pp, ranked_count, ach_done, updated_at)
+            VALUES (?, ?, 'OPEN', 'OPEN', ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+              display_name = excluded.display_name,
+              state_json = excluded.state_json,
+              total_pp = excluded.total_pp,
+              ranked_count = excluded.ranked_count,
+              ach_done = excluded.ach_done,
+              updated_at = excluded.updated_at
+          `).bind(id, dn, stJson, tpp, rk, ach, upd)
+        );
+        pCount++;
+      }
+      if (stmts.length) await runChunked(stmts);
+    }
+
+    if (Array.isArray(body.aliases) && body.aliases.length) {
+      const stmts = [];
+      for (const a of body.aliases.slice(0, 500)) {
+        const al = normalizePlayerId(a?.alias);
+        const tgt = normalizePlayerId(a?.targetId);
+        if (!al || !tgt || al.toLowerCase() === tgt.toLowerCase()) continue;
+        stmts.push(
+          env.DB.prepare('INSERT INTO player_aliases (alias, target_id, updated_at) VALUES (?, ?, ?) ON CONFLICT(alias) DO UPDATE SET target_id = excluded.target_id, updated_at = excluded.updated_at')
+            .bind(al, tgt, Number(a.updatedAt || now) || now)
+        );
+        aCount++;
+      }
+      if (stmts.length) await runChunked(stmts);
+    }
+
+    if (Array.isArray(body.sharedMaps) && body.sharedMaps.length) {
+      const stmts = [];
+      for (const m of body.sharedMaps.slice(0, 1000)) {
+        const bid = String(m?.bid || '').trim();
+        const mod = String(m?.mod || 'V2').toUpperCase().replace(/[^A-Z0-9]/g, '') || 'V2';
+        if (!/^\d{4,7}$/.test(bid)) continue;
+        const key = String(m.mapKey || `${bid}|${mod}`);
+        const title = String(m.title || '').trim().slice(0, 140);
+        if (!title) continue;
+        stmts.push(
+          env.DB.prepare(`
+            INSERT INTO shared_maps (map_key, bid, mod, title, off_sr, sun_sr, len_str, ln_pct, core1, core2, notes, samples, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(map_key) DO UPDATE SET
+              title = excluded.title, off_sr = excluded.off_sr, sun_sr = excluded.sun_sr,
+              core1 = excluded.core1, core2 = excluded.core2, notes = excluded.notes,
+              samples = MAX(shared_maps.samples, excluded.samples), updated_at = excluded.updated_at
+          `).bind(
+            key, bid, mod, title,
+            Number(m.offSr || 0), Number(m.sunSr || 0), String(m.lenStr || '3:00').slice(0, 12),
+            Number(m.lnPct ?? 50), String(m.core1 || 'CRD'), String(m.core2 || 'REL'),
+            Number(m.notes || 0), Number(m.samples || 1), Number(m.updatedAt || now) || now
+          )
+        );
+        mCount++;
+      }
+      if (stmts.length) await runChunked(stmts);
+    }
+
+    if (Array.isArray(body.ingestQueue) && body.ingestQueue.length) {
+      const stmts = [];
+      for (const q of body.ingestQueue.slice(0, 3000)) {
+        const pid = normalizePlayerId(q?.playerId);
+        const txt = String(q?.rawText || '').trim();
+        if (!pid || txt.length < 15) continue;
+        const hash = String(q.msgHash || await sha256Hex(`txt:${txt}`));
+        stmts.push(
+          env.DB.prepare('INSERT OR IGNORE INTO ingest_queue (player_id, msg_hash, raw_text, msg_time, created_at) VALUES (?, ?, ?, ?, ?)')
+            .bind(pid, hash, txt, Number(q.msgTime || now) || now, Number(q.createdAt || now) || now)
+        );
+        qCount++;
+      }
+      if (stmts.length) await runChunked(stmts);
+    }
+
+    return jsonResp({ ok: true, restored: { players: pCount, aliases: aCount, sharedMaps: mCount, ingestQueue: qCount } });
+  } catch (err) {
+    return jsonResp({ ok: false, error: err?.message || 'Import failed' }, 500);
+  }
+}
+
 async function handleSharedMaps(env) {
   const errResp = requireDB(env);
   if (errResp) return errResp;
@@ -790,6 +979,8 @@ export default {
       if (pathname === '/api/cloud/status' && request.method === 'GET') return handleCloudStatus(env);
       if (pathname === '/api/players' && request.method === 'GET') return handleListPlayers(env);
       if (pathname === '/api/shared-maps' && request.method === 'GET') return handleSharedMaps(env);
+      if (pathname === '/api/export-all' && request.method === 'GET') return handleExportAll(env);
+      if (pathname === '/api/import-all' && request.method === 'POST') return handleImportAll(request, env);
       if (pathname === '/api/ingest' && request.method === 'POST') return handleIngest(request, env);
       if (pathname === '/api/ingest-channel' && request.method === 'POST') return handleIngestChannel(request, env);
 
