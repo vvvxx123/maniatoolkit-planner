@@ -206,6 +206,8 @@
   .wd-tile.Y { background: #b45309; border-color: #f59e0b; color: #fef3c7; }
   .wd-tile.G { background: #047857; border-color: #10b981; color: #ecfdf5; }
   .wd-tile.sm { width: 28px; height: 28px; font-size: 13px; border-radius: 6px; cursor: default; }
+  .wd-space-gap { width: 14px; height: 34px; display: inline-flex; align-items: center; justify-content: center; color: #475569; font-weight: 800; user-select: none; }
+  .wd-space-gap.sm { width: 9px; height: 24px; font-size: 11px; }
   .wd-row {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     padding: 6px 8px; background: #0d1220; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 6px;
@@ -561,13 +563,14 @@
 
     <div class="card">
       <h2>
-        <span>🧩 osu!mania Wordle（Wordler）求解機器人（純 26 英文字母 A–Z・資訊熵推薦）</span>
+        <span>🧩 osu!mania Wordle（Wordler）求解機器人（純 26 英文字母 A–Z ＋ 空格版型・資訊熵推薦）</span>
         <span id="wd-pool-status" style="font-size:12px;color:var(--muted);">載入題庫中...</span>
       </h2>
       <div class="grid-2">
         <div>
           <div class="flex-row" style="gap:6px;margin-bottom:8px;flex-wrap:wrap;">
-            <span style="font-size:12px;color:var(--muted);font-weight:700;">字數：</span>
+            <span style="font-size:12px;color:var(--muted);font-weight:700;">版型 / 字數：</span>
+            <input type="text" id="wd-pattern" value="5" placeholder="貼 ___ ___ ____ 或輸入 3 3 4 或 5" style="width:190px;padding:4px 8px;font-size:12.5px;font-weight:700;font-family:monospace;" title="可直接貼 DC 題目底線（___ ___ ____）、輸入每詞字數（3 3 4），或輸入單字字數（5）" />
             <span id="wd-len-quick" class="flex-row" style="gap:4px;">
               <button class="wd-len-btn" data-wlen="4">4</button>
               <button class="wd-len-btn active" data-wlen="5">5</button>
@@ -577,7 +580,8 @@
               <button class="wd-len-btn" data-wlen="9">9</button>
               <button class="wd-len-btn" data-wlen="10">10</button>
             </span>
-            <input type="number" id="wd-len" min="3" max="20" value="5" style="width:66px;padding:3px 7px;font-size:12.5px;" title="自訂字數（3–20）" />
+          </div>
+          <div class="flex-row" style="gap:6px;margin-bottom:8px;flex-wrap:wrap;">
             <select id="wd-keys" style="padding:3px 7px;font-size:12px;">
               <option value="ALL">4K ＋ 7K</option>
               <option value="4K">僅 4K</option>
@@ -588,18 +592,18 @@
               <option value="RANKED">僅 Ranked</option>
               <option value="LOVED">僅 Loved</option>
             </select>
-            <label class="checkbox-pill" style="padding:3px 8px;font-size:12px;" title="勾選：僅收錄原歌名即純 A–Z 無特殊符號；取消：移除歌名內空白與符號後轉純 A–Z">
-              <input type="checkbox" id="wd-strict-alpha" checked /> 僅原純英文字歌名
+            <label class="checkbox-pill" style="padding:3px 8px;font-size:12px;" title="勾選：僅收錄原歌名即純 A–Z 與空白（無特殊符號）；取消：移除歌名內特殊符號但保留空白">
+              <input type="checkbox" id="wd-strict-alpha" checked /> 僅原純英文＋空白歌名
             </label>
           </div>
 
           <div class="talent-slot" style="padding:10px 12px;margin-bottom:10px;">
             <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">
-              1️⃣ 輸入你猜的英文詞，點擊下方字母方塊切換顏色（<b>⬛ 灰 → 🟨 黃 → 🟩 綠</b>），或直接輸入色碼 <code>BYG</code> / <code>⬛🟨🟩</code>：
+              1️⃣ 輸入猜過的歌名（空白有無皆可），點字母方塊切色（<b>⬛ 灰 → 🟨 黃 → 🟩 綠</b>），或輸入色碼 <code>BYG</code> / <code>⬛🟨🟩</code>：
             </div>
             <div class="flex-row" style="gap:6px;margin-bottom:8px;">
-              <input type="text" id="wd-guess-input" placeholder="輸入猜過的英文詞（例：ARISE）" style="flex:1;min-width:160px;text-transform:uppercase;font-weight:700;letter-spacing:1px;" />
-              <input type="text" id="wd-fb-input" placeholder="色碼（選填，如 BGYBB 或 ⬛🟩🟨⬛⬛）" style="width:190px;font-size:12px;" />
+              <input type="text" id="wd-guess-input" placeholder="輸入猜過的歌名（例：ARISE 或 END OF TIME）" style="flex:1;min-width:160px;text-transform:uppercase;font-weight:700;letter-spacing:1px;" />
+              <input type="text" id="wd-fb-input" placeholder="色碼（選填，如 BGYBB 或 ⬛🟩🟨）" style="width:185px;font-size:12px;" />
             </div>
             <div id="wd-tile-editor" class="wd-tiles" style="margin-bottom:8px;min-height:40px;"></div>
             <div class="flex-row" style="gap:6px;">
@@ -608,16 +612,6 @@
               <button class="btn sm sec" id="btn-wd-reset">🔄 開新一局</button>
             </div>
           </div>
-
-          <details style="margin-bottom:10px;">
-            <summary style="cursor:pointer;font-size:12px;color:#7dd3fc;user-select:none;">📋 懶人貼上：直接貼 Discord Wordle 盤面自動匯入（選用）</summary>
-            <div style="margin-top:6px;">
-              <textarea id="wd-paste-box" style="min-height:80px;font-size:12px;" placeholder="支援格式例如：&#10;MIRAGE ⬛🟨🟩⬛⬛⬛&#10;或 🟩⬛🟨⬛⬛ ARISE&#10;貼上後點下方「匯入盤面」自動解析每一輪！"></textarea>
-              <div class="flex-row" style="margin-top:6px;">
-                <button class="btn sm sec" id="btn-wd-parse">⚡ 解析匯入盤面</button>
-              </div>
-            </div>
-          </details>
 
           <div id="wd-history-box"></div>
         </div>
@@ -4348,14 +4342,52 @@ function solveQuizBoard() {
   }
 }
 
-// ==================== OSU!MANIA WORDLE (WORDLER) ENTROPY SOLVER BOT ====================
+// ==================== OSU!MANIA WORDLE (WORDLER) ENTROPY SOLVER BOT (SUPPORTS SPACES!) ====================
 const wdState = {
-  len: 5,
-  guesses: [],       // [{ word: 'ARISE', fb: 'BGYBB' }]
-  draftColors: []    // ['B','B','B','B','B']
+  wordLens: [5],     // e.g. [5] or [3, 3, 4] for "___ ___ ____"
+  guesses: [],       // [{ letters: 'ENDOFTIME', display: 'END OF TIME', fb: 'BGYBBGYBB' }]
+  draftColors: []    // length === totalLetters(wordLens)
 };
 
-// Exact two-pass Wordle scorer (100% accurate on duplicate letters!)
+function getWdTotalLetters(lens = wdState.wordLens) {
+  return lens.reduce((a, b) => a + b, 0);
+}
+function getWdPatternKey(lens = wdState.wordLens) {
+  return lens.join(' ');
+}
+function formatWdTemplate(lens = wdState.wordLens) {
+  return lens.map(n => '_'.repeat(n)).join(' ');
+}
+function formatWdLettersWithSpaces(letters, lens = wdState.wordLens) {
+  const out = [];
+  let pos = 0;
+  for (const n of lens) {
+    out.push(letters.slice(pos, pos + n));
+    pos += n;
+  }
+  return out.join(' ');
+}
+
+// Accepts: "___ ___ ____", "*** *** ****", "3 3 4", "5", "END OF TIME", "⬜⬜⬜ ⬜⬜⬜ ⬜⬜⬜⬜"
+function parseWordlePattern(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  // Pure space/comma/slash-separated numbers (e.g. "3 3 4" or "5")
+  if (/^\d+(?:[\s,\/\-+]\d+)*$/.test(s)) {
+    const arr = s.split(/[\s,\/\-+]+/).map(n => parseInt(n, 10)).filter(n => n >= 1 && n <= 24);
+    const tot = arr.reduce((a, b) => a + b, 0);
+    if (arr.length && tot >= 2 && tot <= 30) return arr;
+    return null;
+  }
+  // Template with underscores / stars / boxes / letters separated by spaces (e.g. "___ ___ ____")
+  const norm = s.replace(/[＿_＊*？?⬜⬛🟨🟩🔲▪]/g, '_');
+  const groups = norm.split(/\s+/).map(g => [...g].filter(ch => ch === '_' || /[A-Za-z]/.test(ch)).length).filter(n => n > 0);
+  const tot = groups.reduce((a, b) => a + b, 0);
+  if (groups.length && tot >= 2 && tot <= 30) return groups;
+  return null;
+}
+
+// Exact two-pass Wordle scorer over A-Z letters (100% accurate on duplicate letters!)
 function scoreWordle(guess, secret) {
   const n = secret.length;
   const out = new Array(n).fill('B');
@@ -4381,26 +4413,33 @@ function scoreWordle(guess, secret) {
 
 function getWordlePool() {
   if (!TITLE_DB.length) return [];
-  const targetLen = wdState.len;
+  const targetKey = getWdPatternKey(wdState.wordLens);
   const keysMode = document.getElementById('wd-keys')?.value || 'ALL';
   const statusMode = document.getElementById('wd-status')?.value || 'ALL';
   const strictAlpha = document.getElementById('wd-strict-alpha')?.checked !== false;
   const map = new Map();
   for (const r of TITLE_DB) {
     if (!filterTitleRow(r, keysMode, statusMode)) continue;
-    const rawTitle = String(r[1] || '');
-    let clean = '';
+    const rawTitle = String(r[1] || '').trim();
+    let spaced = '';
     if (strictAlpha) {
-      if (!/^[A-Za-z]+$/.test(rawTitle)) continue;
-      clean = rawTitle.toUpperCase();
+      const collapsed = rawTitle.replace(/\s+/g, ' ');
+      if (!/^[A-Za-z ]+$/.test(collapsed)) continue;
+      spaced = collapsed.toUpperCase();
     } else {
-      clean = rawTitle.replace(/[^A-Za-z]/g, '').toUpperCase();
+      spaced = rawTitle.replace(/[^A-Za-z ]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
     }
-    if (clean.length !== targetLen) continue;
-    const prev = map.get(clean);
+    if (!spaced) continue;
+    const parts = spaced.split(' ');
+    const key = parts.map(p => p.length).join(' ');
+    if (key !== targetKey) continue;
+    const letters = parts.join('');
+    const prev = map.get(spaced);
     if (!prev) {
-      map.set(clean, {
-        word: clean, title: rawTitle, artist: r[2], id: r[0],
+      map.set(spaced, {
+        word: letters,       // pure A-Z for scoring
+        display: spaced,     // pure A-Z with exact spaces for copy/display
+        title: rawTitle, artist: r[2], id: r[0],
         stMask: r[3] === 1 ? 1 : 2, km: r[4], plays: r[5] || 0
       });
     } else {
@@ -4425,7 +4464,6 @@ function computeWordleRecs(cands, fullPool) {
     return cands.map(c => ({ item: c, entropy: 1.0, expRem: 1.0, isCand: true }));
   }
 
-  // Build evaluation probe pool: all remaining candidates + top diverse words from fullPool (capped for <12ms response)
   const candSet = new Set(cands.map(c => c.word));
   const probes = [];
   const seenP = new Set();
@@ -4434,7 +4472,6 @@ function computeWordleRecs(cands, fullPool) {
     seenP.add(c.word);
   }
   if (nC > 2 && fullPool.length > nC) {
-    // Pick high-letter-diversity words from fullPool as extra information probes
     const freq = {};
     for (const c of cands) {
       const u = new Set(c.word);
@@ -4456,7 +4493,6 @@ function computeWordleRecs(cands, fullPool) {
     }
   }
 
-  // Sample target secrets if candidate pool is huge (>260) so UI stays instant
   const evalSecrets = nC > 260 ? cands.slice(0, 260) : cands;
   const m = evalSecrets.length;
   const results = [];
@@ -4476,7 +4512,6 @@ function computeWordleRecs(cands, fullPool) {
     }
     const expRem = (sumSq / m) * (nC / m);
     const isCand = candSet.has(gw);
-    // Slight tie-breaker favoring actual remaining candidates so bot wins 1 turn faster when entropy is close
     const score = H + (isCand ? (1.0 / nC) * 0.85 : 0);
     results.push({ item: p, entropy: H, expRem, isCand, score });
   }
@@ -4495,20 +4530,34 @@ function normalizeFbInput(raw, len) {
   return out.slice(0, len);
 }
 
+function renderWdTilesHtml(letters, colors, lens, interactive = false) {
+  const cells = [];
+  let idx = 0;
+  for (let w = 0; w < lens.length; w++) {
+    if (w > 0) cells.push(`<span class="wd-space-gap${interactive ? '' : ' sm'}">·</span>`);
+    for (let j = 0; j < lens[w]; j++) {
+      const ch = letters[idx] || '_';
+      const col = colors[idx] || 'B';
+      if (interactive) {
+        cells.push(`<div class="wd-tile ${col}" data-wtidx="${idx}" title="點擊切換顏色（灰→黃→綠）">${ch}</div>`);
+      } else {
+        cells.push(`<span class="wd-tile sm ${col}">${ch}</span>`);
+      }
+      idx++;
+    }
+  }
+  return cells.join('');
+}
+
 function renderWordleTileEditor() {
   const box = document.getElementById('wd-tile-editor');
   const inp = document.getElementById('wd-guess-input');
   if (!box || !inp) return;
-  const letters = inp.value.replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, wdState.len);
-  while (wdState.draftColors.length < wdState.len) wdState.draftColors.push('B');
-  if (wdState.draftColors.length > wdState.len) wdState.draftColors.length = wdState.len;
-  const cells = [];
-  for (let i = 0; i < wdState.len; i++) {
-    const ch = letters[i] || '_';
-    const col = wdState.draftColors[i] || 'B';
-    cells.push(`<div class="wd-tile ${col}" data-wtidx="${i}" title="點擊切換顏色（灰→黃→綠）">${ch}</div>`);
-  }
-  box.innerHTML = cells.join('');
+  const tot = getWdTotalLetters();
+  const letters = inp.value.replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, tot);
+  while (wdState.draftColors.length < tot) wdState.draftColors.push('B');
+  if (wdState.draftColors.length > tot) wdState.draftColors.length = tot;
+  box.innerHTML = renderWdTilesHtml(letters, wdState.draftColors, wdState.wordLens, true);
 }
 
 function renderWordleAll() {
@@ -4519,23 +4568,25 @@ function renderWordleAll() {
   const candEl = document.getElementById('wd-cand-list');
   if (!stEl || !recEl || !candEl) return;
 
-  // Sync quick length buttons
+  const isSingle = wdState.wordLens.length === 1;
   document.querySelectorAll('#wd-len-quick .wd-len-btn').forEach(b => {
-    b.classList.toggle('active', parseInt(b.dataset.wlen, 10) === wdState.len);
+    b.classList.toggle('active', isSingle && parseInt(b.dataset.wlen, 10) === wdState.wordLens[0]);
   });
-  const lenInp = document.getElementById('wd-len');
-  if (lenInp && parseInt(lenInp.value, 10) !== wdState.len) lenInp.value = wdState.len;
 
   renderWordleTileEditor();
 
+  const patLbl = wdState.wordLens.length > 1
+    ? `<code>${formatWdTemplate()}</code>（${wdState.wordLens.join('+')} = ${getWdTotalLetters()}字）`
+    : `<b>${wdState.wordLens[0]} 字</b>`;
+
   // Render entered guess history
   if (wdState.guesses.length) {
-    histEl.innerHTML = `<div style="font-size:12px;color:var(--muted);margin-bottom:5px;">📝 已輸入 ${wdState.guesses.length} 輪線索：</div>` +
+    histEl.innerHTML = `<div style="font-size:12px;color:var(--muted);margin-bottom:5px;">📝 已輸入 ${wdState.guesses.length} 輪線索（版型 ${patLbl}）：</div>` +
       wdState.guesses.map((g, idx) => {
-        const tiles = [...g.word].map((ch, i) => `<span class="wd-tile sm ${g.fb[i] || 'B'}">${ch}</span>`).join('');
+        const tiles = renderWdTilesHtml(g.letters, g.fb, wdState.wordLens, false);
         return `
           <div class="wd-row">
-            <div class="wd-tiles" style="gap:4px;">
+            <div class="wd-tiles" style="gap:3px;">
               <span style="font-size:11.5px;color:var(--muted);width:20px;">#${idx + 1}</span>
               ${tiles}
             </div>
@@ -4544,7 +4595,7 @@ function renderWordleAll() {
         `;
       }).join('');
   } else {
-    histEl.innerHTML = `<div class="note" style="font-size:12px;">💡 尚未輸入任何猜測——右側已幫你用資訊熵算出 <b>${wdState.len} 字</b> 最強開局起手詞！點「套入」即可直接開始。</div>`;
+    histEl.innerHTML = `<div class="note" style="font-size:12px;">💡 目前版型 ${patLbl}——右側已算出最強開局詞！若題目有空格，直接把 DC 的 <code>___ ___ ____</code> 貼到上方「版型」欄就會自動精準鎖定。</div>`;
   }
 
   if (!TITLE_DB.length) {
@@ -4556,21 +4607,21 @@ function renderWordleAll() {
 
   const fullPool = getWordlePool();
   const cands = fullPool.filter(item =>
-    wdState.guesses.every(g => scoreWordle(g.word, item.word) === g.fb)
+    wdState.guesses.every(g => scoreWordle(g.letters, item.word) === g.fb)
   );
-  stEl.textContent = `${wdState.len} 字題庫共 ${fullPool.length} 首純 A–Z 歌名 ｜ 剩餘 ${cands.length} 首候選`;
+  const patTag = wdState.wordLens.length > 1 ? `版型 [${wdState.wordLens.join(' ')}]` : `${wdState.wordLens[0]} 字`;
+  stEl.textContent = `${patTag} 題庫共 ${fullPool.length} 首純 A–Z 歌名 ｜ 剩餘 ${cands.length} 首候選`;
 
-  // Render entropy recommendations
   const recs = computeWordleRecs(cands, fullPool);
   if (cands.length === 0) {
-    recEl.innerHTML = `<div class="note warn">⚠️ <b>目前條件下 0 首符合</b>：請檢查顏色有沒有點錯（特別注意重複字母規則），或試著取消「僅原純英文字歌名」／點上方「🔄 同步最新圖譜」。</div>`;
+    recEl.innerHTML = `<div class="note warn">⚠️ <b>目前版型與色塊下 0 首符合</b>：請確認空格版型或顏色（重複字母規則）是否正確，或試著取消「僅原純英文＋空白歌名」／點上方「🔄 同步最新圖譜」。</div>`;
   } else if (cands.length === 1) {
     const ans = cands[0];
     recEl.innerHTML = `
       <div class="talent-slot" style="padding:11px 13px;border-color:rgba(16,185,129,.55);background:rgba(16,185,129,.10);">
         <div class="flex-row" style="justify-content:space-between;">
-          <b style="color:#34d399;font-size:14px;">🎯 鎖定唯一正解：${ans.word}</b>
-          <button class="btn sm" data-copy="${ans.word}">📋 複製正解</button>
+          <b style="color:#34d399;font-size:14px;">🎯 鎖定唯一正解：${ans.display}</b>
+          <button class="btn sm" data-copy="${ans.display.replace(/"/g,'&quot;')}">📋 複製正解</button>
         </div>
         <div style="font-size:12px;color:var(--muted);margin-top:4px;">
           原譜面：<a href="https://osu.ppy.sh/beatmapsets/${ans.id}" target="_blank" style="color:#7dd3fc;">${ans.title.replace(/</g,'&lt;')}</a> — ${ans.artist.replace(/</g,'&lt;')}
@@ -4586,13 +4637,13 @@ function renderWordleAll() {
         ${recs.map((r, idx) => `
           <div class="flex-row" style="justify-content:space-between;padding:4px 0;border-bottom:1px dashed rgba(255,255,255,.06);font-size:12.5px;">
             <span>
-              <b style="color:${idx===0?'#fde68a':'#e2e8f0'};letter-spacing:1px;">#${idx+1} ${r.item.word}</b>
+              <b style="color:${idx===0?'#fde68a':'#e2e8f0'};letter-spacing:.8px;">#${idx+1} ${r.item.display}</b>
               <span class="badge ${r.isCand?'b-t0':'b-mod'}" style="font-size:10px;padding:1px 5px;margin-left:4px;">${r.isCand?'可能是正解':'探路消去詞'}</span>
               <span style="color:var(--muted);font-size:11px;margin-left:5px;">熵 ${r.entropy.toFixed(2)} bits ｜ 均剩 ${r.expRem.toFixed(1)} 首</span>
             </span>
             <span class="flex-row" style="gap:4px;">
-              <button class="btn sm sec" data-wd-fill="${r.item.word}" style="padding:2px 7px;font-size:11px;">套入</button>
-              <button class="btn sm sec" data-copy="${r.item.word}" style="padding:2px 7px;font-size:11px;">複製</button>
+              <button class="btn sm sec" data-wd-fill="${r.item.display.replace(/"/g,'&quot;')}" style="padding:2px 7px;font-size:11px;">套入</button>
+              <button class="btn sm sec" data-copy="${r.item.display.replace(/"/g,'&quot;')}" style="padding:2px 7px;font-size:11px;">複製</button>
             </span>
           </div>
         `).join('')}
@@ -4600,21 +4651,20 @@ function renderWordleAll() {
     `;
   }
 
-  // Render remaining candidates
   candHdr.textContent = `🎯 剩餘候選歌名（共 ${cands.length} 首${cands.length > 80 ? '，顯示熱門前 80 首' : ''}）`;
   candEl.innerHTML = cands.slice(0, 80).map(h => {
     const stTxt = h.stMask === 3 ? 'R+L' : h.stMask === 1 ? 'R' : 'L';
     return `
       <div class="flex-row" style="justify-content:space-between;padding:5px 7px;border-bottom:1px dashed rgba(255,255,255,.06);font-size:12.5px;">
         <span>
-          <b style="color:${cands.length<=3?'#34d399':'#7dd3fc'};letter-spacing:.6px;">${h.word}</b>
-          ${h.title.toUpperCase() !== h.word ? `<span style="color:var(--muted);font-size:11px;"> (${h.title.replace(/</g,'&lt;')})</span>` : ''}
+          <b style="color:${cands.length<=3?'#34d399':'#7dd3fc'};letter-spacing:.5px;">${h.display}</b>
+          ${h.title.toUpperCase().replace(/\s+/g,' ') !== h.display ? `<span style="color:var(--muted);font-size:11px;"> (${h.title.replace(/</g,'&lt;')})</span>` : ''}
           <span style="color:var(--muted);font-size:11.5px;"> — <a href="https://osu.ppy.sh/beatmapsets/${h.id}" target="_blank" style="color:var(--muted);">${h.artist.replace(/</g,'&lt;')}</a></span>
           <span class="badge b-mod" style="font-size:10px;padding:1px 5px;margin-left:4px;">${formatKeyBadge(h.km)} ${stTxt}</span>
         </span>
         <span class="flex-row" style="gap:4px;">
-          <button class="btn sm sec" data-wd-fill="${h.word}" style="padding:2px 7px;font-size:11px;">套入</button>
-          <button class="btn sm sec" data-copy="${h.word}" style="padding:2px 7px;font-size:11px;">複製</button>
+          <button class="btn sm sec" data-wd-fill="${h.display.replace(/"/g,'&quot;')}" style="padding:2px 7px;font-size:11px;">套入</button>
+          <button class="btn sm sec" data-copy="${h.display.replace(/"/g,'&quot;')}" style="padding:2px 7px;font-size:11px;">複製</button>
         </span>
       </div>
     `;
@@ -4624,57 +4674,31 @@ function renderWordleAll() {
 function addWordleGuess() {
   const inp = document.getElementById('wd-guess-input');
   const fbInp = document.getElementById('wd-fb-input');
-  const word = (inp.value || '').replace(/[^A-Za-z]/g, '').toUpperCase();
-  if (!word) { showToast('請先輸入猜過的英文字詞！'); return; }
-  if (word.length !== wdState.len) {
-    if (wdState.guesses.length === 0 && word.length >= 3 && word.length <= 20) {
-      wdState.len = word.length;
+  const rawSpaced = (inp.value || '').replace(/[^A-Za-z ]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+  const letters = rawSpaced.replace(/\s+/g, '');
+  if (!letters) { showToast('請先輸入猜過的歌名！'); return; }
+  let tot = getWdTotalLetters();
+  if (letters.length !== tot) {
+    // Auto-adopt pattern if this is the very first guess
+    if (wdState.guesses.length === 0 && letters.length >= 2 && letters.length <= 30) {
+      const inferred = rawSpaced.split(' ').map(p => p.length).filter(n => n > 0);
+      wdState.wordLens = inferred;
+      tot = getWdTotalLetters();
+      const patInp = document.getElementById('wd-pattern');
+      if (patInp) patInp.value = inferred.length > 1 ? inferred.join(' ') : String(inferred[0]);
     } else {
-      showToast(`字數不符！目前設定為 ${wdState.len} 字，你輸入了 ${word.length} 字`);
+      showToast(`字母總數不符！目前版型需 ${tot} 個英文字母（${wdState.wordLens.join('+')}），你輸入了 ${letters.length} 個`);
       return;
     }
   }
-  const fbFromTxt = normalizeFbInput(fbInp.value, wdState.len);
-  const cols = fbFromTxt.length === wdState.len ? fbFromTxt : wdState.draftColors.slice(0, wdState.len);
-  while (cols.length < wdState.len) cols.push('B');
-  wdState.guesses.push({ word, fb: cols.join('') });
+  const fbFromTxt = normalizeFbInput(fbInp.value, tot);
+  const cols = fbFromTxt.length === tot ? fbFromTxt : wdState.draftColors.slice(0, tot);
+  while (cols.length < tot) cols.push('B');
+  wdState.guesses.push({ letters, display: formatWdLettersWithSpaces(letters), fb: cols.join('') });
   inp.value = '';
   fbInp.value = '';
-  wdState.draftColors = new Array(wdState.len).fill('B');
+  wdState.draftColors = new Array(tot).fill('B');
   renderWordleAll();
-}
-
-function parseWordlePaste() {
-  const raw = document.getElementById('wd-paste-box').value || '';
-  const lines = raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  const parsed = [];
-  for (let i = 0; i < lines.length; i++) {
-    const ln = lines[i];
-    const fb = normalizeFbInput(ln, 20);
-    // Extract pure English word tokens (excluding single B/Y/G color codes if fb came from letters)
-    const strippedEmojis = ln.replace(/[🟩🟨⬛⬜🔲▪]/g, ' ');
-    const words = strippedEmojis.match(/[A-Za-z]{3,20}/g) || [];
-    const wordCand = words.find(w => !/^[BYGbyg]+$/.test(w) || w.length !== fb.length) || words[0];
-    if (fb.length >= 3 && wordCand && wordCand.length === fb.length) {
-      parsed.push({ word: wordCand.toUpperCase(), fb: fb.join('') });
-    } else if (fb.length >= 3 && !wordCand && i + 1 < lines.length) {
-      // Handle 2-line format: emoji row on line i, spaced letters on line i+1
-      const nextLetters = lines[i + 1].replace(/[^A-Za-z]/g, '').toUpperCase();
-      if (nextLetters.length === fb.length) {
-        parsed.push({ word: nextLetters, fb: fb.join('') });
-        i++;
-      }
-    }
-  }
-  if (!parsed.length) {
-    showToast('未偵測到「詞＋色塊」格式，請檢查貼上內容（例：ARISE ⬛🟩🟨⬛⬛）');
-    return;
-  }
-  wdState.len = parsed[0].word.length;
-  wdState.guesses = parsed.filter(p => p.word.length === wdState.len);
-  wdState.draftColors = new Array(wdState.len).fill('B');
-  renderWordleAll();
-  showToast(`✅ 已匯入 ${wdState.guesses.length} 輪 Wordle 盤面（${wdState.len} 字）！`);
 }
 
 document.getElementById('btn-sync-titles').addEventListener('click', () => syncTitleDB(false));
@@ -4693,35 +4717,33 @@ document.getElementById('btn-clear-quiz').addEventListener('click', () => {
 // Wordle event bindings
 document.getElementById('wd-len-quick').addEventListener('click', e => {
   const l = parseInt(e.target.dataset?.wlen, 10);
-  if (!l || l === wdState.len) return;
-  wdState.len = l;
+  if (!l) return;
+  wdState.wordLens = [l];
   wdState.guesses = [];
   wdState.draftColors = new Array(l).fill('B');
+  document.getElementById('wd-pattern').value = String(l);
   renderWordleAll();
 });
-document.getElementById('wd-len').addEventListener('change', e => {
-  const l = Math.max(3, Math.min(20, parseInt(e.target.value, 10) || 5));
-  wdState.len = l;
-  wdState.guesses = wdState.guesses.filter(g => g.word.length === l);
-  wdState.draftColors = new Array(l).fill('B');
+document.getElementById('wd-pattern').addEventListener('input', e => {
+  const parsed = parseWordlePattern(e.target.value);
+  if (!parsed) return;
+  const newKey = getWdPatternKey(parsed);
+  if (newKey === getWdPatternKey()) return;
+  wdState.wordLens = parsed;
+  const tot = getWdTotalLetters();
+  wdState.guesses = wdState.guesses.filter(g => g.letters.length === tot);
+  wdState.draftColors = new Array(tot).fill('B');
   renderWordleAll();
 });
 ['wd-keys', 'wd-status', 'wd-strict-alpha'].forEach(id => {
   document.getElementById(id).addEventListener('change', renderWordleAll);
 });
-document.getElementById('wd-guess-input').addEventListener('input', e => {
-  const clean = e.target.value.replace(/[^A-Za-z]/g, '').toUpperCase();
-  if (wdState.guesses.length === 0 && clean.length >= 3 && clean.length <= 20 && clean.length !== wdState.len) {
-    wdState.len = clean.length;
-    wdState.draftColors = new Array(wdState.len).fill('B');
-    renderWordleAll();
-  } else {
-    renderWordleTileEditor();
-  }
+document.getElementById('wd-guess-input').addEventListener('input', () => {
+  renderWordleTileEditor();
 });
 document.getElementById('wd-guess-input').addEventListener('keydown', e => { if (e.key === 'Enter') addWordleGuess(); });
 document.getElementById('wd-fb-input').addEventListener('input', e => {
-  const arr = normalizeFbInput(e.target.value, wdState.len);
+  const arr = normalizeFbInput(e.target.value, getWdTotalLetters());
   for (let i = 0; i < arr.length; i++) wdState.draftColors[i] = arr[i];
   renderWordleTileEditor();
 });
@@ -4732,7 +4754,7 @@ document.getElementById('wd-tile-editor').addEventListener('click', e => {
   const i = parseInt(idx, 10);
   const cur = wdState.draftColors[i] || 'B';
   wdState.draftColors[i] = cur === 'B' ? 'Y' : cur === 'Y' ? 'G' : 'B';
-  document.getElementById('wd-fb-input').value = wdState.draftColors.slice(0, wdState.len).join('');
+  document.getElementById('wd-fb-input').value = wdState.draftColors.slice(0, getWdTotalLetters()).join('');
   renderWordleTileEditor();
 });
 document.getElementById('btn-wd-add').addEventListener('click', addWordleGuess);
@@ -4743,13 +4765,11 @@ document.getElementById('btn-wd-undo').addEventListener('click', () => {
 });
 document.getElementById('btn-wd-reset').addEventListener('click', () => {
   wdState.guesses = [];
-  wdState.draftColors = new Array(wdState.len).fill('B');
+  wdState.draftColors = new Array(getWdTotalLetters()).fill('B');
   document.getElementById('wd-guess-input').value = '';
   document.getElementById('wd-fb-input').value = '';
-  document.getElementById('wd-paste-box').value = '';
   renderWordleAll();
 });
-document.getElementById('btn-wd-parse').addEventListener('click', parseWordlePaste);
 
 document.getElementById('tab-quiz').addEventListener('click', e => {
   const cp = e.target.dataset?.copy;
@@ -4760,7 +4780,7 @@ document.getElementById('tab-quiz').addEventListener('click', e => {
   const fill = e.target.dataset?.wdFill;
   if (fill) {
     document.getElementById('wd-guess-input').value = fill;
-    wdState.draftColors = new Array(wdState.len).fill('B');
+    wdState.draftColors = new Array(getWdTotalLetters()).fill('B');
     document.getElementById('wd-fb-input').value = '';
     renderWordleTileEditor();
     document.getElementById('wd-guess-input').focus();
