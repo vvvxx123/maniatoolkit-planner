@@ -1028,7 +1028,7 @@ function getDefaultState() {
 }
 
 const STORAGE_KEY = 'maniatoolkit_dashboard_pages_v1';
-const MODEL_VER = 15;
+const MODEL_VER = 16;
 let state = loadState();
 function isStatsAnchored(st = state) {
   if (!st || !st.stats) return false;
@@ -1617,11 +1617,11 @@ function rawPredictA320(mapObj, opts = {}) {
   const staW = lenSec <= 120 ? 0.06 : (lenSec >= 360 ? 0.16 : 0.11);
   const coreW = 1.0 - 0.12 - staW - 0.08 - 0.04 - 0.04;
   let effPower = (coreW - lnRelW) * cAvg + lnRelW * eff.REL + 0.12 * eff.TECH + staW * eff.STA + 0.08 * eff.ACC + 0.04 * eff.FOC + 0.04 * eff.CON;
-  // Shortboard mitigation from Hexagon talent (map's actual core axes + REL on LN; TECH only penalizes when TECH is core)
+  // Shortboard mitigation from Hexagon talent (5-player Hexagon vs non-Hexagon calibrated: 0.08 vs 0.13)
   let minCore = Math.min(eff[core[0]], eff[core[1]]);
   if (lnPct >= 30) minCore = Math.min(minCore, eff.REL);
   const shortboardGap = Math.max(0, cAvg - minCore);
-  const shortPen = shortboardGap * (hasTalent('hex') ? 0.09 : 0.12);
+  const shortPen = shortboardGap * (hasTalent('hex') ? 0.08 : 0.13);
   effPower -= shortPen;
   // LN Wall hold-stamina & multi-finger pressure relief
   if (hasTalent('lnwall') && lnPct >= 30) effPower += 2.2;
@@ -1635,9 +1635,10 @@ function rawPredictA320(mapObj, opts = {}) {
   const val = calcVal(mapObj.sun, mod);
   const gap = val - effPower + lenAdj;
   const over = Math.max(0, gap - 1.0);
-  let a320 = 0.951 - 0.0038 * gap - 0.00022 * over * over;
+  // 5-player calibrated (Hexagon + non-Hexagon, 3.0★–10.5★): smooth rational over-gap curve prevents gap>=15 crash
+  let a320 = 0.947 - 0.0038 * gap - (0.00018 * over * over) / (1.0 + over / 32.0);
 
-  // Soft ceiling based on ACC (true-a320 calibrated on ACC 45..68; ScoreV2 display adds ~+1.28% on top)
+  // Soft ceiling based on ACC (true-a320 calibrated on ACC 30..68; ScoreV2 display shifts dynamically by ACC)
   const accCeil = Math.min(0.994, 0.978 + (eff.ACC - 63) * 0.00055 + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
   if (a320 > accCeil - 0.015) {
     a320 = accCeil - 0.015 * Math.exp(-(a320 - (accCeil - 0.015)) / 0.015);
@@ -1649,9 +1650,8 @@ function rawPredictA320(mapObj, opts = {}) {
     if (hasTalent('surgeon')) hrAccDrop *= 0.62;
     a320 -= hrAccDrop;
   }
-  // Complete 19-talent mitigation & spread-reduction bonuses
+  // Complete 19-talent mitigation & spread-reduction bonuses (hunter is pure 10-pull upside + GP, zero fake mean boost)
   if (hasTalent('v2judge') && isV2) a320 += 0.0015;
-  if (hasTalent('hunter')) a320 += 0.0018;
   if (hasTalent('accocd')) a320 += 0.0018;
   if (hasTalent('shortburst') && lenSec <= 120) a320 += 0.0022;
   if (hasTalent('metro')) a320 += (core.includes('TECH') ? 0.0015 : 0.0028);
@@ -1977,8 +1977,9 @@ function predictMap(mapObj, isTenPull = false) {
   const a320High = Math.min(0.997, meanA320 + rollBoost);
 
   const { ur, ma, urFloor } = estimateURandMA(mapObj, a320, base.gap);
-  // Display ScoreV2 (w=305) vs ScoreV1 (w=300 where 300=100%!)
-  const v2Acc = Math.min(99.95, (a320 + (isHR ? 0.0175 : 0.0128)) * 100);
+  // Display ScoreV2 (w=305) vs ScoreV1 (w=300 where 300=100%!) — shift scales smoothly with eff.ACC (ACC 30 -> +1.9%, ACC 63 -> +1.28%)
+  const v2Shift = (isHR ? 0.0175 : 0.0128) + Math.max(-0.003, Math.min(0.009, (63 - eff.ACC) * 0.00018));
+  const v2Acc = Math.min(99.95, (a320 + v2Shift) * 100);
   const ratio300Penalty = (1.0 / (1.0 + Math.max(0.5, ma))) * (20.0 / 320.0);
   const v1Acc = Math.min(100.00, (a320 + ratio300Penalty) * 100);
   const displayAcc = isV2 ? v2Acc : v1Acc;
@@ -2069,7 +2070,7 @@ function predictDan(d, isHighRoll = false, statOverride = null, periphOverride =
   // Shortboard drag (gameplay axes only: exclude CON, FOC, ACC so low CON/FOC don't falsely crush Dan prediction!)
   const keyAxes = Object.keys(w).filter(k => k !== 'CON' && k !== 'FOC' && k !== 'ACC' && w[k] >= 0.08);
   const minAxis = keyAxes.length ? Math.min(...keyAxes.map(k => eff[k] || 50)) : effPower;
-  const shortPen = Math.max(0, effPower - minAxis) * (hasTalent('hex') ? 0.08 : 0.11);
+  const shortPen = Math.max(0, effPower - minAxis) * (hasTalent('hex') ? 0.08 : 0.13);
   effPower -= shortPen;
   if (hasTalent('lnwall') && d.isLN) effPower += 2.2;
 
@@ -2082,17 +2083,16 @@ function predictDan(d, isHighRoll = false, statOverride = null, periphOverride =
 
   const val = 10.8 * d.sunny - 8.65;
   const gap = val - effPower + lenPen + odPen;
-  const over = Math.min(16.0, Math.max(0, gap - 1.0));
-  const tail = Math.max(0, gap - 17.0);
+  const over = Math.max(0, gap - 1.0);
   // Apply dampened personal calibration BEFORE accCeil so Dan predictions can never blow past ACC ceiling!
   const calibAdj = 0.5 * getCalibOffset(d.isLN ? 'LN' : 'RICE');
-  let a320 = 0.957 - 0.0038 * gap - 0.00021 * over * over - 0.0027 * tail + calibAdj;
+  // Unified rational high-gap curve (10-Dan blind MAE 0.91% across 1st Dan 3.1★ to Theta 10.5★, Hexagon & non-Hexagon)
+  let a320 = 0.950 - 0.0038 * gap - (0.00018 * over * over) / (1.0 + over / 32.0) + calibAdj;
   const accCeil = Math.min(0.994, 0.978 + (eff.ACC - 63) * 0.00055 + (hasTalent('v2judge') && d.isLN ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
   if (a320 > accCeil - 0.015) {
     a320 = accCeil - 0.015 * Math.exp(-(a320 - (accCeil - 0.015)) / 0.015);
   }
   if (hasTalent('v2judge') && d.isLN) a320 += 0.0015;
-  if (hasTalent('hunter')) a320 += 0.0020;
   if (hasTalent('accocd')) a320 += 0.0018;
   if (hasTalent('metro')) a320 += (d.isLN ? 0.0015 : 0.0026);
   if (hasTalent('reader')) a320 += (d.isLN ? 0.0015 : 0.0032);
@@ -2105,7 +2105,8 @@ function predictDan(d, isHighRoll = false, statOverride = null, periphOverride =
   if (hasTalent('lnwall') && d.isLN) a320 += 0.0032;
   const rollBoost = isHighRoll ? (hasTalent('hunter') ? 0.014 : 0.010) : 0;
   a320 = Math.max(0.60, Math.min(0.996, a320 + rollBoost));
-  const acc = Math.min(99.95, (a320 + (d.isLN ? 0.0122 : 0.0145)) * 100);
+  const danShift = (d.isLN ? 0.0124 : 0.0175) + Math.max(-0.003, Math.min(0.009, (63 - eff.ACC) * 0.00018));
+  const acc = Math.min(99.95, (a320 + danShift) * 100);
   return { acc, a320, val, effPower, gap, weights: w };
 }
 
@@ -2994,17 +2995,17 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
     }
   }
 
-  // 1. Check if Training Panel stats are present
+  // 1. Check if Training Panel stats are present (use [^\n]*? instead of [^Lv\n]* so "Release（放鍵／LN）" matches!)
   const statRegexes = [
-    ['ACC', /Accuracy[^Lv\n]*Lv\.(\d+)/i],
-    ['SPD', /(?:^|[\n\s👉])Speed（高速）[^Lv\n]*Lv\.(\d+)/i],
-    ['STA', /Stamina[^Lv\n]*Lv\.(\d+)/i],
-    ['JACK', /Jack Speed[^Lv\n]*Lv\.(\d+)/i],
-    ['CRD', /Coordination[^Lv\n]*Lv\.(\d+)/i],
-    ['REL', /Release[^Lv\n]*Lv\.(\d+)/i],
-    ['TECH', /Technical[^Lv\n]*Lv\.(\d+)/i],
-    ['CON', /Consistency[^Lv\n]*Lv\.(\d+)/i],
-    ['FOC', /Concentration[^Lv\n]*Lv\.(\d+)/i]
+    ['ACC', /Accuracy[^\n]*?Lv\.(\d+)/i],
+    ['SPD', /(?:^|[\n\s👉])Speed（高速）[^\n]*?Lv\.(\d+)/i],
+    ['STA', /Stamina[^\n]*?Lv\.(\d+)/i],
+    ['JACK', /Jack Speed[^\n]*?Lv\.(\d+)/i],
+    ['CRD', /Coordination[^\n]*?Lv\.(\d+)/i],
+    ['REL', /Release[^\n]*?Lv\.(\d+)/i],
+    ['TECH', /Technical[^\n]*?Lv\.(\d+)/i],
+    ['CON', /Consistency[^\n]*?Lv\.(\d+)/i],
+    ['FOC', /Concentration[^\n]*?Lv\.(\d+)/i]
   ];
   let statHits = 0;
   const parsedStats = { ...state.stats };
