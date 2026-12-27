@@ -1028,7 +1028,7 @@ function getDefaultState() {
 }
 
 const STORAGE_KEY = 'maniatoolkit_dashboard_pages_v1';
-const MODEL_VER = 16;
+const MODEL_VER = 17;
 let state = loadState();
 function isStatsAnchored(st = state) {
   if (!st || !st.stats) return false;
@@ -1136,12 +1136,36 @@ function reanchorHistoryFromTimeline() {
   return newlyAnchored;
 }
 
+function sanitizeMapTitle(t) {
+  return String(t || '')
+    .replace(/\]\(https?:\/\/osu\.ppy\.sh[^\s)]*\)/gi, '')
+    .replace(/\\([\[\]])/g, '$1')
+    .replace(/\[\[4K\]\s*/g, '[')
+    .replace(/^\[([^\[\]]+ - [^\n]+)\]$/, '$1')
+    .trim();
+}
+
 // Stamp baseline raw prediction on legacy/stale history entries whenever MODEL_VER bumps
 // Uses the historical snapStats/snapPeriphs/snapTalents captured at play time when available so old plays never use upgraded stats!
 function ensureHistorySnapshots() {
-  if (!state || !Array.isArray(state.history)) return;
+  if (!state) return;
+  const curRel = Number(state.stats?.REL) || 30;
+  // Auto-clean polluted Markdown link suffixes on existing maps/history
+  if (Array.isArray(state.maps)) {
+    for (const m of state.maps) { if (m && m.title && m.title.includes('osu.ppy.sh')) m.title = sanitizeMapTitle(m.title); }
+  }
+  // Auto-repair legacy corrupted REL=30 panelSnapshots caused by pre-v16 Release regex bug
+  if (curRel >= 45 && Array.isArray(state.panelSnapshots)) {
+    for (const sn of state.panelSnapshots) {
+      if (sn && sn.kind === 'stats' && sn.stats && Number(sn.stats.REL) === 30 && Number(sn.stats.CRD) >= 55) {
+        sn.stats.REL = curRel;
+      }
+    }
+  }
+  if (!Array.isArray(state.history)) return;
   const curTotStars = Object.values(state.periphs || {}).reduce((a, b) => a + (Number(b) || 0), 0);
   for (const h of state.history) {
+    if (h && h.title && h.title.includes('osu.ppy.sh')) h.title = sanitizeMapTitle(h.title);
     if (h.calibSkip) continue;
     // Repair legacy pre-equip 0★ snapshots once real equipment is known!
     if (h.snapPeriphs && curTotStars > 0) {
@@ -1150,6 +1174,11 @@ function ensureHistorySnapshots() {
         h.snapPeriphs = { ...state.periphs };
         h.snapVer = 0;
       }
+    }
+    // Repair legacy corrupted REL=30 snapStats (pre-v16 Release regex missed "Release（放鍵／LN）")
+    if (h.snapStats && curRel >= 45 && Number(h.snapStats.REL) === 30 && Number(h.snapStats.CRD) >= 55) {
+      h.snapStats.REL = curRel;
+      h.snapVer = 0;
     }
     if ((h.snapRawA320 == null || h.snapVer !== MODEL_VER) && h.sun) {
       const origS = state.stats, origP = state.periphs, origT = state.talents;
@@ -1783,9 +1812,14 @@ function getMapEmpiricalProfile(mapObj) {
     if (meanA != null) {
       totalRuns += n;
       wMeanA += meanA * n;
-      if (!h.calibSkip && h.snapRawA320 != null) {
-        wBiasSum += (meanA - h.snapRawA320) * n;
-        wBiasCnt += n;
+      const relCorrupt = h.snapStats && Number(h.snapStats.REL) === 30 && Number(h.snapStats.CRD) >= 60;
+      if (!h.calibSkip && !relCorrupt && h.snapRawA320 != null) {
+        const diff = meanA - h.snapRawA320;
+        // Reject extreme stale/corrupted snapshot outliers (>4.5%) so per-map empirical bias never blows up!
+        if (Math.abs(diff) <= 0.045) {
+          wBiasSum += diff * n;
+          wBiasCnt += n;
+        }
       }
     }
     const avgPP = h.avgPP != null ? h.avgPP : h.pp;
@@ -1814,10 +1848,11 @@ function getMapEmpiricalProfile(mapObj) {
     obsSigma = spreadEstimates.reduce((a, b) => a + b, 0) / spreadEstimates.length;
   }
 
+  const rawSnapBias = wBiasCnt > 0 ? (wBiasSum / wBiasCnt) : null;
   return {
     totalRuns,
     meanA320: wMeanA / totalRuns,
-    snapBias: wBiasCnt > 0 ? (wBiasSum / wBiasCnt) : null,
+    snapBias: rawSnapBias != null ? Math.max(-0.032, Math.min(0.025, rawSnapBias)) : null,
     obsSigma,
     avgPP: wAvgPP / totalRuns,
     bestPP
@@ -1951,8 +1986,10 @@ function predictMap(mapObj, isTenPull = false) {
   const emp = getMapEmpiricalProfile(mapObj);
   let meanA320 = base.a320 + calib;
   let sigma = priorSigma;
+  const accCeil = Math.min(0.994, 0.978 + (eff.ACC - 63) * 0.00055 + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
   if (emp && emp.totalRuns >= 1) {
-    const residual = emp.snapBias != null ? (emp.snapBias - calib) : (emp.meanA320 - meanA320);
+    const rawRes = emp.snapBias != null ? (emp.snapBias - calib) : (emp.meanA320 - meanA320);
+    const residual = Math.max(-0.032, Math.min(0.025, rawRes));
     if (residual < 0) {
       const wEmp = emp.totalRuns / (emp.totalRuns + 1.0);
       meanA320 += wEmp * residual;
@@ -1965,10 +2002,12 @@ function predictMap(mapObj, isTenPull = false) {
       sigma = (1.0 - wVar) * priorSigma + wVar * emp.obsSigma;
     }
   }
+  if (meanA320 > accCeil - 0.010) {
+    meanA320 = accCeil - 0.010 * Math.exp(-(meanA320 - (accCeil - 0.010)) / 0.010);
+  }
   meanA320 = Math.max(0.55, Math.min(0.996, meanA320));
 
   // Ceiling-compressed 10-pull upside: narrows smoothly as meanA320 approaches accCeil (matches 98.3% +0.36% vs 95.1% +1.17%)
-  const accCeil = Math.min(0.994, 0.978 + (eff.ACC - 63) * 0.00055 + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
   const headroomScale = Math.max(0.24, Math.min(1.0, (accCeil - meanA320 + 0.004) / 0.036));
   const rollBoost = Math.min(0.020, sigma * 1.54 * headroomScale * (hasTalent('hunter') ? 1.25 : 1.0));
   const negMult = hasTalent('bigheart') ? 0.60 : 1.20;
@@ -3263,18 +3302,18 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
     const bidM = blk.match(/osu\.ppy\.sh\/(?:b|beatmapsets\/\d+#mania)\/(\d+)/);
 
     let title = '未知譜面';
-    const linkTitleM = blk.match(/\[((?:\\.|[^\]])+?)\]\(https?:\/\/osu\.ppy\.sh/);
+    const linkTitleM = blk.match(/\[([^\n]+)\]\(https?:\/\/osu\.ppy\.sh\/(?:b|beatmapsets)/);
     if (linkTitleM) {
-      title = linkTitleM[1].replace(/\\([\[\]])/g, '$1').replace(/\[\[4K\]\s*/g, '[');
+      title = sanitizeMapTitle(linkTitleM[1]);
     } else {
       const pianoM = blk.match(/🎹\s*([^\n]+)/);
       if (pianoM) {
-        title = pianoM[1].trim();
+        title = sanitizeMapTitle(pianoM[1]);
       } else {
         // Fallback: plain-text title line right after Mods header line
         const lines = blk.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
         const cand = lines.find((ln, i) => i > 0 && ln.includes(' - ') && !ln.startsWith('模擬成績') && !ln.startsWith('•'));
-        if (cand) title = cand.replace(/\[\[4K\]\s*/g, '[');
+        if (cand) title = sanitizeMapTitle(cand);
       }
     }
 
