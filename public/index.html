@@ -205,7 +205,8 @@
   .wd-tile.B { background: #334155; border-color: #475569; color: #cbd5e1; }
   .wd-tile.Y { background: #b45309; border-color: #f59e0b; color: #fef3c7; }
   .wd-tile.G { background: #047857; border-color: #10b981; color: #ecfdf5; }
-  .wd-tile.sm { width: 28px; height: 28px; font-size: 13px; border-radius: 6px; cursor: default; }
+  .wd-tile.sm { width: 28px; height: 28px; font-size: 13px; border-radius: 6px; cursor: pointer; }
+  .wd-tile.sm:hover { transform: translateY(-1px); filter: brightness(1.12); }
   .wd-space-gap { width: 14px; height: 34px; display: inline-flex; align-items: center; justify-content: center; color: #475569; font-weight: 800; user-select: none; }
   .wd-space-gap.sm { width: 9px; height: 24px; font-size: 11px; }
   .wd-row {
@@ -4368,20 +4369,34 @@ function formatWdLettersWithSpaces(letters, lens = wdState.wordLens) {
   return out.join(' ');
 }
 
-// Accepts: "___ ___ ____", "*** *** ****", "3 3 4", "5", "END OF TIME", "⬜⬜⬜ ⬜⬜⬜ ⬜⬜⬜⬜"
+// Accepts: "___ ___ ____", "_ _ _   _ _ _   _ _ _ _", "*** *** ****", "3 3 4", "5", "END OF TIME", "⬜⬜⬜ ⬜⬜⬜ ⬜⬜⬜⬜"
 function parseWordlePattern(raw) {
   const s = String(raw || '').trim();
   if (!s) return null;
   // Pure space/comma/slash-separated numbers (e.g. "3 3 4" or "5")
-  if (/^\d+(?:[\s,\/\-+]\d+)*$/.test(s)) {
-    const arr = s.split(/[\s,\/\-+]+/).map(n => parseInt(n, 10)).filter(n => n >= 1 && n <= 24);
+  if (/^\d+(?:[\s,\/\-+|]+\d+)*$/.test(s)) {
+    const arr = s.split(/[\s,\/\-+|]+/).map(n => parseInt(n, 10)).filter(n => n >= 1 && n <= 24);
     const tot = arr.reduce((a, b) => a + b, 0);
     if (arr.length && tot >= 2 && tot <= 30) return arr;
     return null;
   }
-  // Template with underscores / stars / boxes / letters separated by spaces (e.g. "___ ___ ____")
+  // Template with underscores / stars / boxes / letters (handles both "___ ___ ____" and "_ _ _   _ _ _   _ _ _ _")
   const norm = s.replace(/[＿_＊*？?⬜⬛🟨🟩🔲▪]/g, '_');
-  const groups = norm.split(/\s+/).map(g => [...g].filter(ch => ch === '_' || /[A-Za-z]/.test(ch)).length).filter(n => n > 0);
+  const hasWideSep = /(?:\s{2,}|[\u3000\/|]+)/.test(norm);
+  let groups;
+  if (hasWideSep) {
+    groups = norm.split(/(?:\s{2,}|[\u3000\/|]+)/)
+      .map(g => [...g].filter(ch => ch === '_' || /[A-Za-z]/.test(ch)).length)
+      .filter(n => n > 0);
+  } else {
+    groups = norm.split(/\s+/)
+      .map(g => [...g].filter(ch => ch === '_' || /[A-Za-z]/.test(ch)).length)
+      .filter(n => n > 0);
+    // e.g. "_ _ _ _ _" (pure spaced single blanks without wide separators) -> single word [5]
+    if (groups.length >= 2 && groups.every(n => n === 1) && !/[A-Za-z]/.test(norm)) {
+      groups = [groups.length];
+    }
+  }
   const tot = groups.reduce((a, b) => a + b, 0);
   if (groups.length && tot >= 2 && tot <= 30) return groups;
   return null;
@@ -4530,7 +4545,7 @@ function normalizeFbInput(raw, len) {
   return out.slice(0, len);
 }
 
-function renderWdTilesHtml(letters, colors, lens, interactive = false) {
+function renderWdTilesHtml(letters, colors, lens, interactive = false, histRowIdx = -1) {
   const cells = [];
   let idx = 0;
   for (let w = 0; w < lens.length; w++) {
@@ -4540,6 +4555,8 @@ function renderWdTilesHtml(letters, colors, lens, interactive = false) {
       const col = colors[idx] || 'B';
       if (interactive) {
         cells.push(`<div class="wd-tile ${col}" data-wtidx="${idx}" title="點擊切換顏色（灰→黃→綠）">${ch}</div>`);
+      } else if (histRowIdx >= 0) {
+        cells.push(`<span class="wd-tile sm ${col}" data-wd-hrow="${histRowIdx}" data-wd-hcol="${idx}" title="點擊直接修改這格顏色">${ch}</span>`);
       } else {
         cells.push(`<span class="wd-tile sm ${col}">${ch}</span>`);
       }
@@ -4579,11 +4596,23 @@ function renderWordleAll() {
     ? `<code>${formatWdTemplate()}</code>（${wdState.wordLens.join('+')} = ${getWdTotalLetters()}字）`
     : `<b>${wdState.wordLens[0]} 字</b>`;
 
-  // Render entered guess history
+  // Render entered guess history (click any tile to fix misclicked colors in-place!)
   if (wdState.guesses.length) {
-    histEl.innerHTML = `<div style="font-size:12px;color:var(--muted);margin-bottom:5px;">📝 已輸入 ${wdState.guesses.length} 輪線索（版型 ${patLbl}）：</div>` +
+    const keySt = {};
+    const rank = { B: 1, Y: 2, G: 3 };
+    for (const g of wdState.guesses) {
+      for (let i = 0; i < g.letters.length; i++) {
+        const ch = g.letters[i];
+        const c = g.fb[i] || 'B';
+        if (!keySt[ch] || rank[c] > rank[keySt[ch]]) keySt[ch] = c;
+      }
+    }
+    const gKeys = Object.keys(keySt).filter(k => keySt[k] === 'G').sort();
+    const yKeys = Object.keys(keySt).filter(k => keySt[k] === 'Y').sort();
+    const bKeys = Object.keys(keySt).filter(k => keySt[k] === 'B').sort();
+    histEl.innerHTML = `<div style="font-size:12px;color:var(--muted);margin-bottom:5px;">📝 已輸入 ${wdState.guesses.length} 輪線索（版型 ${patLbl}，點歷史方塊可直接改色）：</div>` +
       wdState.guesses.map((g, idx) => {
-        const tiles = renderWdTilesHtml(g.letters, g.fb, wdState.wordLens, false);
+        const tiles = renderWdTilesHtml(g.letters, g.fb, wdState.wordLens, false, idx);
         return `
           <div class="wd-row">
             <div class="wd-tiles" style="gap:3px;">
@@ -4593,9 +4622,14 @@ function renderWordleAll() {
             <button class="btn sm sec" data-wd-rm="${idx}" style="padding:2px 7px;font-size:11px;">移除</button>
           </div>
         `;
-      }).join('');
+      }).join('') +
+      `<div style="font-size:11.5px;color:var(--muted);margin-top:6px;line-height:1.6;">
+        ${gKeys.length ? `🟩 <b style="color:#34d399;">${gKeys.join(' ')}</b>　` : ''}
+        ${yKeys.length ? `🟨 <b style="color:#fde68a;">${yKeys.join(' ')}</b>　` : ''}
+        ${bKeys.length ? `⬛ <span style="color:#94a3b8;">${bKeys.join(' ')}</span>` : ''}
+      </div>`;
   } else {
-    histEl.innerHTML = `<div class="note" style="font-size:12px;">💡 目前版型 ${patLbl}——右側已算出最強開局詞！若題目有空格，直接把 DC 的 <code>___ ___ ____</code> 貼到上方「版型」欄就會自動精準鎖定。</div>`;
+    histEl.innerHTML = `<div class="note" style="font-size:12px;">💡 目前版型 ${patLbl}——右側已算出最強開局詞！若題目有空格，直接把 DC 的 <code>___ ___ ____</code> 或 <code>3 3 4</code> 貼到上方「版型」欄就會自動精準鎖定。</div>`;
   }
 
   if (!TITLE_DB.length) {
@@ -4679,13 +4713,21 @@ function addWordleGuess() {
   if (!letters) { showToast('請先輸入猜過的歌名！'); return; }
   let tot = getWdTotalLetters();
   if (letters.length !== tot) {
-    // Auto-adopt pattern if this is the very first guess
+    // Auto-adopt pattern if this is the very first guess, but only submit directly if user already entered full fb code
     if (wdState.guesses.length === 0 && letters.length >= 2 && letters.length <= 30) {
       const inferred = rawSpaced.split(' ').map(p => p.length).filter(n => n > 0);
       wdState.wordLens = inferred;
       tot = getWdTotalLetters();
       const patInp = document.getElementById('wd-pattern');
       if (patInp) patInp.value = inferred.length > 1 ? inferred.join(' ') : String(inferred[0]);
+      while (wdState.draftColors.length < tot) wdState.draftColors.push('B');
+      if (wdState.draftColors.length > tot) wdState.draftColors.length = tot;
+      const fbCheck = normalizeFbInput(fbInp.value, tot);
+      if (fbCheck.length !== tot) {
+        renderWordleAll();
+        showToast(`已自動切換版型為 [${inferred.join(' ')}]，請確認所有方塊顏色後再點「加入這輪結果」`);
+        return;
+      }
     } else {
       showToast(`字母總數不符！目前版型需 ${tot} 個英文字母（${wdState.wordLens.join('+')}），你輸入了 ${letters.length} 個`);
       return;
@@ -4716,7 +4758,8 @@ document.getElementById('btn-clear-quiz').addEventListener('click', () => {
 
 // Wordle event bindings
 document.getElementById('wd-len-quick').addEventListener('click', e => {
-  const l = parseInt(e.target.dataset?.wlen, 10);
+  const btn = e.target.closest('[data-wlen]');
+  const l = parseInt(btn?.dataset?.wlen, 10);
   if (!l) return;
   wdState.wordLens = [l];
   wdState.guesses = [];
@@ -4738,20 +4781,36 @@ document.getElementById('wd-pattern').addEventListener('input', e => {
 ['wd-keys', 'wd-status', 'wd-strict-alpha'].forEach(id => {
   document.getElementById(id).addEventListener('change', renderWordleAll);
 });
-document.getElementById('wd-guess-input').addEventListener('input', () => {
+document.getElementById('wd-guess-input').addEventListener('input', e => {
+  if (wdState.guesses.length === 0) {
+    const rawSpaced = (e.target.value || '').replace(/[^A-Za-z ]/g, '').replace(/\s+/g, ' ').trim();
+    const letters = rawSpaced.replace(/\s+/g, '');
+    if (letters.length > getWdTotalLetters() && letters.length <= 30) {
+      const inferred = rawSpaced.split(' ').map(p => p.length).filter(n => n > 0);
+      if (inferred.length) {
+        wdState.wordLens = inferred;
+        const patInp = document.getElementById('wd-pattern');
+        if (patInp) patInp.value = inferred.length > 1 ? inferred.join(' ') : String(inferred[0]);
+        renderWordleAll();
+        return;
+      }
+    }
+  }
   renderWordleTileEditor();
 });
 document.getElementById('wd-guess-input').addEventListener('keydown', e => { if (e.key === 'Enter') addWordleGuess(); });
 document.getElementById('wd-fb-input').addEventListener('input', e => {
-  const arr = normalizeFbInput(e.target.value, getWdTotalLetters());
+  const tot = getWdTotalLetters();
+  const arr = normalizeFbInput(e.target.value, tot);
+  wdState.draftColors = new Array(tot).fill('B');
   for (let i = 0; i < arr.length; i++) wdState.draftColors[i] = arr[i];
   renderWordleTileEditor();
 });
 document.getElementById('wd-fb-input').addEventListener('keydown', e => { if (e.key === 'Enter') addWordleGuess(); });
 document.getElementById('wd-tile-editor').addEventListener('click', e => {
-  const idx = e.target.dataset?.wtidx;
-  if (idx == null) return;
-  const i = parseInt(idx, 10);
+  const tile = e.target.closest('[data-wtidx]');
+  if (!tile) return;
+  const i = parseInt(tile.dataset.wtidx, 10);
   const cur = wdState.draftColors[i] || 'B';
   wdState.draftColors[i] = cur === 'B' ? 'Y' : cur === 'Y' ? 'G' : 'B';
   document.getElementById('wd-fb-input').value = wdState.draftColors.slice(0, getWdTotalLetters()).join('');
@@ -4772,23 +4831,37 @@ document.getElementById('btn-wd-reset').addEventListener('click', () => {
 });
 
 document.getElementById('tab-quiz').addEventListener('click', e => {
-  const cp = e.target.dataset?.copy;
-  if (cp) {
+  const cpBtn = e.target.closest('[data-copy]');
+  if (cpBtn) {
+    const cp = cpBtn.dataset.copy;
     navigator.clipboard.writeText(cp).then(() => showToast('已複製：' + cp));
     return;
   }
-  const fill = e.target.dataset?.wdFill;
-  if (fill) {
-    document.getElementById('wd-guess-input').value = fill;
+  const fillBtn = e.target.closest('[data-wd-fill]');
+  if (fillBtn) {
+    document.getElementById('wd-guess-input').value = fillBtn.dataset.wdFill;
     wdState.draftColors = new Array(getWdTotalLetters()).fill('B');
     document.getElementById('wd-fb-input').value = '';
     renderWordleTileEditor();
     document.getElementById('wd-guess-input').focus();
     return;
   }
-  const rm = e.target.dataset?.wdRm;
-  if (rm != null) {
-    wdState.guesses.splice(parseInt(rm, 10), 1);
+  const histTile = e.target.closest('[data-wd-hrow]');
+  if (histTile) {
+    const rIdx = parseInt(histTile.dataset.wdHrow, 10);
+    const cIdx = parseInt(histTile.dataset.wdHcol, 10);
+    const row = wdState.guesses[rIdx];
+    if (row && cIdx >= 0 && cIdx < row.fb.length) {
+      const arr = [...row.fb];
+      arr[cIdx] = arr[cIdx] === 'B' ? 'Y' : arr[cIdx] === 'Y' ? 'G' : 'B';
+      row.fb = arr.join('');
+      renderWordleAll();
+    }
+    return;
+  }
+  const rmBtn = e.target.closest('[data-wd-rm]');
+  if (rmBtn) {
+    wdState.guesses.splice(parseInt(rmBtn.dataset.wdRm, 10), 1);
     renderWordleAll();
   }
 });
