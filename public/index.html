@@ -213,11 +213,6 @@
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     padding: 6px 8px; background: #0d1220; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 6px;
   }
-  .wd-len-btn {
-    padding: 3px 9px; font-size: 12px; border-radius: 7px; cursor: pointer;
-    background: #0d1220; border: 1px solid var(--border); color: var(--muted); font-weight: 700;
-  }
-  .wd-len-btn.active { background: rgba(56,189,248,.18); border-color: var(--cyan); color: #7dd3fc; }
 </style>
 </head>
 <body>
@@ -571,18 +566,7 @@
         <div>
           <div class="flex-row" style="gap:6px;margin-bottom:8px;flex-wrap:wrap;">
             <span style="font-size:12px;color:var(--muted);font-weight:700;">版型 / 字數：</span>
-            <input type="text" id="wd-pattern" value="5" placeholder="貼 ___ ___ ____ 或輸入 3 3 4 或 5" style="width:190px;padding:4px 8px;font-size:12.5px;font-weight:700;font-family:monospace;" title="可直接貼 DC 題目底線（___ ___ ____）、輸入每詞字數（3 3 4），或輸入單字字數（5）" />
-            <span id="wd-len-quick" class="flex-row" style="gap:4px;">
-              <button class="wd-len-btn" data-wlen="4">4</button>
-              <button class="wd-len-btn active" data-wlen="5">5</button>
-              <button class="wd-len-btn" data-wlen="6">6</button>
-              <button class="wd-len-btn" data-wlen="7">7</button>
-              <button class="wd-len-btn" data-wlen="8">8</button>
-              <button class="wd-len-btn" data-wlen="9">9</button>
-              <button class="wd-len-btn" data-wlen="10">10</button>
-            </span>
-          </div>
-          <div class="flex-row" style="gap:6px;margin-bottom:8px;flex-wrap:wrap;">
+            <input type="text" id="wd-pattern" value="5" placeholder="貼 ___ ___ ____ 或輸入 3 3 4 或 5" style="flex:1;min-width:180px;max-width:260px;padding:4px 8px;font-size:12.5px;font-weight:700;font-family:monospace;" title="可直接貼 DC 題目底線（___ ___ ____）、輸入每詞字數（3 3 4），或輸入單字字數（5）" />
             <select id="wd-keys" style="padding:3px 7px;font-size:12px;">
               <option value="ALL">4K ＋ 7K</option>
               <option value="4K">僅 4K</option>
@@ -4585,11 +4569,6 @@ function renderWordleAll() {
   const candEl = document.getElementById('wd-cand-list');
   if (!stEl || !recEl || !candEl) return;
 
-  const isSingle = wdState.wordLens.length === 1;
-  document.querySelectorAll('#wd-len-quick .wd-len-btn').forEach(b => {
-    b.classList.toggle('active', isSingle && parseInt(b.dataset.wlen, 10) === wdState.wordLens[0]);
-  });
-
   renderWordleTileEditor();
 
   const patLbl = wdState.wordLens.length > 1
@@ -4757,16 +4736,6 @@ document.getElementById('btn-clear-quiz').addEventListener('click', () => {
 });
 
 // Wordle event bindings
-document.getElementById('wd-len-quick').addEventListener('click', e => {
-  const btn = e.target.closest('[data-wlen]');
-  const l = parseInt(btn?.dataset?.wlen, 10);
-  if (!l) return;
-  wdState.wordLens = [l];
-  wdState.guesses = [];
-  wdState.draftColors = new Array(l).fill('B');
-  document.getElementById('wd-pattern').value = String(l);
-  renderWordleAll();
-});
 document.getElementById('wd-pattern').addEventListener('input', e => {
   const parsed = parseWordlePattern(e.target.value);
   if (!parsed) return;
