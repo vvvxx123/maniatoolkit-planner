@@ -1028,7 +1028,7 @@ function getDefaultState() {
 }
 
 const STORAGE_KEY = 'maniatoolkit_dashboard_pages_v1';
-const MODEL_VER = 18;
+const MODEL_VER = 19;
 let state = loadState();
 function isStatsAnchored(st = state) {
   if (!st || !st.stats) return false;
@@ -1645,8 +1645,9 @@ function rawPredictA320(mapObj, opts = {}) {
   // Non-core gameplay axes (SPD/JACK/CRD/REL) retain 4% base weight; dynamic STA by length (6/11/16%), TECH 12%, ACC 8%, FOC 4%, CON 4%
   const staW = lenSec <= 120 ? 0.06 : (lenSec >= 360 ? 0.16 : 0.11);
   const wMap = { ACC: 0.08, TECH: 0.12, STA: staW, FOC: 0.04, CON: 0.04, SPD: 0, JACK: 0, CRD: 0, REL: 0 };
+  const otherPlayW = lnPct >= 70 ? 0.024 : 0.04;
   for (const gk of ['SPD', 'JACK', 'CRD', 'REL']) {
-    if (!core.includes(gk)) wMap[gk] += 0.04;
+    if (!core.includes(gk)) wMap[gk] += otherPlayW;
   }
   if (lnRelW > 0) wMap.REL += lnRelW;
   const usedW = wMap.ACC + wMap.TECH + wMap.STA + wMap.FOC + wMap.CON + wMap.SPD + wMap.JACK + wMap.CRD + wMap.REL;
@@ -1681,8 +1682,9 @@ function rawPredictA320(mapObj, opts = {}) {
   // 5-player calibrated (Hexagon + non-Hexagon, 3.0★–10.5★): smooth rational over-gap curve prevents gap>=15 crash
   let a320 = 0.947 - 0.0038 * gap - (0.00018 * over * over) / (1.0 + over / 32.0);
 
-  // Soft ceiling based on ACC (true-a320 calibrated on ACC 30..68; ScoreV2 display shifts dynamically by ACC)
-  const accCeil = Math.min(0.994, 0.978 + (eff.ACC - 63) * 0.00055 + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
+  // Soft ceiling based on ACC (true-a320 calibrated on ACC 20..68; gentler low-ACC slope & ScoreV1 +0.4% ceiling)
+  const accSlope = eff.ACC < 63 ? 0.00032 : 0.00055;
+  const accCeil = Math.min(0.994, 0.978 + (eff.ACC - 63) * accSlope + (!isV2 ? 0.004 : 0) + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
   if (a320 > accCeil - 0.015) {
     a320 = accCeil - 0.015 * Math.exp(-(a320 - (accCeil - 0.015)) / 0.015);
   }
@@ -2015,7 +2017,8 @@ function predictMap(mapObj, isTenPull = false) {
   const emp = getMapEmpiricalProfile(mapObj, base.a320);
   let meanA320 = base.a320 + calib;
   let sigma = priorSigma;
-  const accCeil = Math.min(0.994, 0.978 + (eff.ACC - 63) * 0.00055 + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
+  const accSlopeM = eff.ACC < 63 ? 0.00032 : 0.00055;
+  const accCeil = Math.min(0.994, 0.978 + (eff.ACC - 63) * accSlopeM + (!isV2 ? 0.004 : 0) + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
   if (emp && emp.totalRuns >= 1) {
     const rawRes = emp.snapBias != null ? (emp.snapBias - calib) : (emp.meanA320 - meanA320);
     const residual = Math.max(-0.032, Math.min(0.025, rawRes));
@@ -2159,7 +2162,8 @@ function predictDan(d, isHighRoll = false, statOverride = null, periphOverride =
   const calibAdj = 0.5 * getCalibOffset(d.isLN ? 'LN' : 'RICE');
   // Unified rational high-gap curve (10-Dan blind MAE 0.91% across 1st Dan 3.1★ to Theta 10.5★, Hexagon & non-Hexagon)
   let a320 = 0.950 - 0.0038 * gap - (0.00018 * over * over) / (1.0 + over / 32.0) + calibAdj;
-  const accCeil = Math.min(0.994, 0.978 + (eff.ACC - 63) * 0.00055 + (hasTalent('v2judge') && d.isLN ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
+  const accSlopeD = eff.ACC < 63 ? 0.00032 : 0.00055;
+  const accCeil = Math.min(0.994, 0.978 + (eff.ACC - 63) * accSlopeD + (!d.isLN ? 0.004 : 0) + (hasTalent('v2judge') && d.isLN ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
   if (a320 > accCeil - 0.015) {
     a320 = accCeil - 0.015 * Math.exp(-(a320 - (accCeil - 0.015)) / 0.015);
   }
