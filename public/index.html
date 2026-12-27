@@ -1792,7 +1792,7 @@ function getCalibOffset(ctx = 'GLOBAL') {
   return prof[ctx] != null ? prof[ctx] : prof.GLOBAL;
 }
 
-function getMapEmpiricalProfile(mapObj) {
+function getMapEmpiricalProfile(mapObj, curBaseA320 = null) {
   if (!mapObj || !mapObj.bid) return null;
   const targetBid = String(mapObj.bid);
   const targetMod = canonMod(mapObj.mod || 'V2');
@@ -1800,7 +1800,7 @@ function getMapEmpiricalProfile(mapObj) {
   if (!matched.length) return null;
 
   let totalRuns = 0, wMeanA = 0, wBiasSum = 0, wBiasCnt = 0;
-  const allA320Samples = [];
+  let pooledSS = 0, pooledDF = 0;
   const spreadEstimates = [];
   let bestPP = 0, wAvgPP = 0;
 
@@ -1826,26 +1826,41 @@ function getMapEmpiricalProfile(mapObj) {
     if (avgPP != null) wAvgPP += avgPP * n;
     if (h.pp != null && h.pp > bestPP) bestPP = h.pp;
 
+    // Down-weight variance from much older/lower-stat sessions (e.g. CRD 66 gap=+11 vs CRD 88 gap=-4)
+    const isOldEra = (curBaseA320 != null && h.snapRawA320 != null && Math.abs(h.snapRawA320 - curBaseA320) > 0.025);
+    const eraW = isOldEra ? 0.20 : 1.0;
+    const hadHunter = Array.isArray(h.snapTalents) ? h.snapTalents.includes('hunter') : hasTalent('hunter');
+
+    // Compute variance STRICTLY WITHIN each play session (never pool ppSeq across stat upgrades!)
     if (Array.isArray(h.ppSeq) && h.ppSeq.length >= 2) {
+      const sessSamples = [];
       for (const pVal of h.ppSeq) {
         const a = invertPPToA320(pVal, h.off || mapObj.off, notes, isHR);
-        if (a != null) allA320Samples.push(a);
+        if (a != null) sessSamples.push(a);
+      }
+      if (sessSamples.length >= 2) {
+        const sm = sessSamples.reduce((a, b) => a + b, 0) / sessSamples.length;
+        const ss = sessSamples.reduce((a, b) => a + (b - sm) * (b - sm), 0);
+        const df = sessSamples.length - 1;
+        // Normalize out historical hunter luck expansion if that session ran hunter
+        const huntNorm = hadHunter ? (1.0 / 1.12) : 1.0;
+        pooledSS += ss * huntNorm * huntNorm * eraW;
+        pooledDF += df * eraW;
       }
     } else if (n >= 2 && h.acc != null && h.avgAcc != null && h.acc > h.avgAcc) {
       const zMax = n >= 10 ? 1.54 : n >= 7 ? 1.35 : n >= 4 ? 1.03 : 0.70;
-      const mult = hasTalent('hunter') ? 1.20 : 1.0;
-      spreadEstimates.push(((h.acc - h.avgAcc) / 100.0) / (zMax * mult));
+      const mult = hadHunter ? 1.20 : 1.0;
+      spreadEstimates.push({ s: ((h.acc - h.avgAcc) / 100.0) / (zMax * mult), w: eraW });
     }
   }
   if (!totalRuns) return null;
 
   let obsSigma = null;
-  if (allA320Samples.length >= 3) {
-    const m = allA320Samples.reduce((a, b) => a + b, 0) / allA320Samples.length;
-    const v = allA320Samples.reduce((a, b) => a + (b - m) * (b - m), 0) / (allA320Samples.length - 1);
-    obsSigma = Math.sqrt(Math.max(0, v));
+  if (pooledDF >= 1.5) {
+    obsSigma = Math.min(0.014, Math.sqrt(Math.max(0, pooledSS / pooledDF)));
   } else if (spreadEstimates.length) {
-    obsSigma = spreadEstimates.reduce((a, b) => a + b, 0) / spreadEstimates.length;
+    const sw = spreadEstimates.reduce((a, b) => a + b.w, 0);
+    obsSigma = sw > 0 ? Math.min(0.014, spreadEstimates.reduce((a, b) => a + b.s * b.w, 0) / sw) : null;
   }
 
   const rawSnapBias = wBiasCnt > 0 ? (wBiasSum / wBiasCnt) : null;
@@ -1983,7 +1998,7 @@ function predictMap(mapObj, isTenPull = false) {
   // Asymmetric per-map empirical calibration:
   // - Negative residual (map is harder/trappier than model): apply immediately from >=1 run
   // - Positive residual (could be a single lucky high-roll PB): require >=3 runs so 1-run PB never double-counts with 10-pull!
-  const emp = getMapEmpiricalProfile(mapObj);
+  const emp = getMapEmpiricalProfile(mapObj, base.a320);
   let meanA320 = base.a320 + calib;
   let sigma = priorSigma;
   const accCeil = Math.min(0.994, 0.978 + (eff.ACC - 63) * 0.00055 + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
