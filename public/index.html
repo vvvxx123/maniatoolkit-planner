@@ -1028,7 +1028,7 @@ function getDefaultState() {
 }
 
 const STORAGE_KEY = 'maniatoolkit_dashboard_pages_v1';
-const MODEL_VER = 17;
+const MODEL_VER = 18;
 let state = loadState();
 function isStatsAnchored(st = state) {
   if (!st || !st.stats) return false;
@@ -1641,17 +1641,31 @@ function rawPredictA320(mapObj, opts = {}) {
 
   const cAvg = (eff[core[0]] + eff[core[1]]) / 2.0;
   const lnRelW = (lnPct >= 25 && !core.includes('REL')) ? 0.08 : 0.0;
-  // 4-player true-a320 calibrated weights (25 plays across balanced, tech/speed, v2judge, and extreme LN builds):
-  // Dynamic STA by length (<=120s: 6%, 121-359s: 11%, >=360s: 16%) with freed weight in Core (66/61/56%), TECH 12%, ACC 8%, FOC 4%, CON 4%
+  // 5-player 100-play calibrated weights (spanning balanced, non-Hexagon, and extreme 100/100/0-20 builds):
+  // Non-core gameplay axes (SPD/JACK/CRD/REL) retain 4% base weight; dynamic STA by length (6/11/16%), TECH 12%, ACC 8%, FOC 4%, CON 4%
   const staW = lenSec <= 120 ? 0.06 : (lenSec >= 360 ? 0.16 : 0.11);
-  const coreW = 1.0 - 0.12 - staW - 0.08 - 0.04 - 0.04;
-  let effPower = (coreW - lnRelW) * cAvg + lnRelW * eff.REL + 0.12 * eff.TECH + staW * eff.STA + 0.08 * eff.ACC + 0.04 * eff.FOC + 0.04 * eff.CON;
-  // Shortboard mitigation from Hexagon talent (5-player Hexagon vs non-Hexagon calibrated: 0.08 vs 0.13)
+  const wMap = { ACC: 0.08, TECH: 0.12, STA: staW, FOC: 0.04, CON: 0.04, SPD: 0, JACK: 0, CRD: 0, REL: 0 };
+  for (const gk of ['SPD', 'JACK', 'CRD', 'REL']) {
+    if (!core.includes(gk)) wMap[gk] += 0.04;
+  }
+  if (lnRelW > 0) wMap.REL += lnRelW;
+  const usedW = wMap.ACC + wMap.TECH + wMap.STA + wMap.FOC + wMap.CON + wMap.SPD + wMap.JACK + wMap.CRD + wMap.REL;
+  const remCoreW = Math.max(0.20, 1.0 - usedW);
+  wMap[core[0]] += remCoreW / 2.0;
+  wMap[core[1]] += remCoreW / 2.0;
+  let effPower = 0;
+  for (const k of Object.keys(wMap)) effPower += wMap[k] * eff[k];
+
+  // Core shortboard mitigation from Hexagon talent (0.08 vs 0.13)
   let minCore = Math.min(eff[core[0]], eff[core[1]]);
   if (lnPct >= 30) minCore = Math.min(minCore, eff.REL);
   const shortboardGap = Math.max(0, cAvg - minCore);
-  const shortPen = shortboardGap * (hasTalent('hex') ? 0.08 : 0.13);
-  effPower -= shortPen;
+  effPower -= shortboardGap * (hasTalent('hex') ? 0.08 : 0.13);
+
+  // Gameplay-wide extreme shortboard penalty (calibrated from 100/100/0-20 builds: triggers only when weakest gameplay axis lags >24 behind effPower)
+  const minPlay = Math.min(eff.ACC, eff.SPD, eff.STA, eff.JACK, eff.CRD, eff.REL, eff.TECH);
+  const extremeShortPen = Math.max(0, (effPower - minPlay) - 24.0) * 0.32 * (hasTalent('hex') ? 0.72 : 1.0);
+  effPower -= extremeShortPen;
   // LN Wall hold-stamina & multi-finger pressure relief
   if (hasTalent('lnwall') && lnPct >= 30) effPower += 2.2;
 
@@ -2121,11 +2135,14 @@ function predictDan(d, isHighRoll = false, statOverride = null, periphOverride =
   }
   if (wSum > 0) effPower /= wSum;
 
-  // Shortboard drag (gameplay axes only: exclude CON, FOC, ACC so low CON/FOC don't falsely crush Dan prediction!)
+  // Shortboard drag (gameplay axes only: exclude CON, FOC so low CON/FOC don't falsely crush Dan prediction!)
   const keyAxes = Object.keys(w).filter(k => k !== 'CON' && k !== 'FOC' && k !== 'ACC' && w[k] >= 0.08);
   const minAxis = keyAxes.length ? Math.min(...keyAxes.map(k => eff[k] || 50)) : effPower;
   const shortPen = Math.max(0, effPower - minAxis) * (hasTalent('hex') ? 0.08 : 0.13);
   effPower -= shortPen;
+  // Extreme gameplay-wide shortboard guard (matches rawPredictA320 for 100/100/0-20 builds)
+  const minPlayDan = Math.min(eff.ACC, eff.SPD, eff.STA, eff.JACK, eff.CRD, eff.REL, eff.TECH);
+  effPower -= Math.max(0, (effPower - minPlayDan) - 24.0) * 0.28 * (hasTalent('hex') ? 0.72 : 1.0);
   if (hasTalent('lnwall') && d.isLN) effPower += 2.2;
 
   // Marathon length & OD 9.0 pressure
