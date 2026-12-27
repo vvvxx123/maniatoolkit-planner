@@ -2069,10 +2069,10 @@ function roundHalfToEven(x) {
 }
 
 function estimateTPCost(lv, statKey = null) {
-  // Exact bot formula verified 20/20 across Lv.30..85 (single -6% & stacked -6%/-18%):
-  // base = bankerRound((lv + 1)^2 / 160); cost = max(1, floor(base * mult))
+  // Verified 25/25 across Lv.30..95 (single -6% & stacked -6%/-18%, including Lv.70->29, Lv.90->40, Lv.95->43):
+  // base = bankerRound((lv + 1)^2 / 160.4); cost = max(1, floor(base * mult))
   const nextLv = (Number(lv) || 0) + 1;
-  const base = Math.max(1, roundHalfToEven((nextLv * nextLv) / 160.0));
+  const base = Math.max(1, roundHalfToEven((nextLv * nextLv) / 160.4));
   let mult = 1.0;
   if (hasTalent('hex')) mult *= 0.94;
   if (statKey) {
