@@ -2740,13 +2740,13 @@ function formatModArgs(mod) {
   const s = String(mod || 'V2').toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (s === 'NM') return '';
   const parts = [];
-  if (s.includes('DT') || s.includes('NC')) parts.push('dt');
-  if (s.includes('HT')) parts.push('ht');
-  if (s.includes('HR')) parts.push('hr');
-  if (s.includes('HD')) parts.push('hd');
-  if (s.includes('FL')) parts.push('fl');
-  if (s.includes('EZ')) parts.push('ez');
-  if (s.includes('V2')) parts.push('v2');
+  if (s.includes('DT') || s.includes('NC')) parts.push('DT');
+  if (s.includes('HT')) parts.push('HT');
+  if (s.includes('HR')) parts.push('HR');
+  if (s.includes('HD')) parts.push('HD');
+  if (s.includes('FL')) parts.push('FL');
+  if (s.includes('EZ')) parts.push('EZ');
+  if (s.includes('V2')) parts.push('V2');
   return parts.join(' ');
 }
 
@@ -2781,7 +2781,7 @@ function renderMapsTable() {
     const url = getBeatmapUrl(m.bid, m.title);
     const hasRealId = isValidNumericBid(m.bid);
     const modArgs = formatModArgs(m.mod);
-    const cmd = hasRealId ? `${state.cmdPrefix} ${url}${modArgs ? ' ' + modArgs : ''}${tenPull ? ' 10' : ''}`.trim() : '';
+    const cmd = hasRealId ? `${state.cmdPrefix} ${m.bid}${modArgs ? ' ' + modArgs : ''}${tenPull ? ' 10' : ''}`.trim() : '';
     const otherModPB = m.pbPP == null ? bpProfile.bestByBid.get(String(m.bid)) : null;
     const pbHtml = m.pbPP != null
       ? `<b>${m.pbPP.toFixed(1)} pp</b><br><span style="color:var(--muted);font-size:11px;">${m.pbAcc ? m.pbAcc.toFixed(2)+'%' : ''}</span>`
@@ -4520,7 +4520,7 @@ function evaluateAchievement(a) {
     case 'dt_acc':
       return { feas:'NOW', msg:'找原星 3★~4.5★（+DT 後估值仍低於你戰力 10 以上）的 Ranked 圖開 +DT / +DTV2 打高準度即可。' };
     case 'acc998':
-      return { feas: effAcc >= 58 ? 'NOW' : 'SOON', msg:'開 ScoreV1（不加 v2，300 也算 100%！）刷估值遠低於戰力的 4★~5★ 短圖最容易出 ≥99.80%！', cmd:`${state.cmdPrefix} https://osu.ppy.sh/b/5575808 dt` };
+      return { feas: effAcc >= 58 ? 'NOW' : 'SOON', msg:'開 ScoreV1（不加 V2，300 也算 100%！）刷估值遠低於戰力的 4★~5★ 短圖最容易出 ≥99.80%！', cmd:`${state.cmdPrefix} 5575808 DT` };
     case 'lv50':
       return maxLv >= 50
         ? { feas:'NOW', msg:`目前最高軸已達 Lv.${maxLv}（達標 Lv.50）！` }
@@ -4552,11 +4552,11 @@ function evaluateAchievement(a) {
     case 'palindrome':
       return { feas:'SOON', msg:'純隨機數字彩蛋（準度或 PP 為左右對稱迴文，如 94.49%），10 連刷圖時很常順便中。' };
     case 'time_paradox':
-      return { feas:'NOW', msg:'立即可解！對任意一張圖同時開 ht hr v2 遊玩一場即可觸發。', cmd:`${state.cmdPrefix} https://osu.ppy.sh/b/5540799 ht hr v2` };
+      return { feas:'NOW', msg:'立即可解！對任意一張圖同時開 HT HR V2 遊玩一場即可觸發。', cmd:`${state.cmdPrefix} 5540799 HT HR V2` };
     case 'clutch_pass':
       return { feas:'SOON', msg:'挑戰段位時剛好壓在門檻線（96.00%~96.10% 或 97.00%~97.10%）通關即可觸發。' };
     case 'midnight_fc':
-      return { feas:'NOW', msg:'在 00:00 剛換日後幾分鐘內，用 1★~2★ 超簡單低星圖打一場 0 Miss FC 即可穩解！', cmd:`${state.cmdPrefix} https://osu.ppy.sh/b/360801` };
+      return { feas:'NOW', msg:'在 00:00 剛換日後幾分鐘內，用 1★~2★ 超簡單低星圖打一場 0 Miss FC 即可穩解！', cmd:`${state.cmdPrefix} 360801` };
     case 'pp1000':
       return maxPP >= 900
         ? { feas:'SOON', msg:`目前最高單曲 ${maxPP.toFixed(1)} pp，挑高 Δ 9.5★~10★ 圖 10 連衝刺` }
@@ -4601,7 +4601,7 @@ function evaluateAchievement(a) {
       return {
         feas:'NOW',
         msg:'立即可試！找高 OfficialSR、低 SunnySR（估值遠低於你戰力）且 Note 少的 Ranked 圖用 ScoreV1 或 V2 連刷賭 0 Miss（例如 6.5★ 左右 Burning Desires 或 5.3★~6.5★ 短圖）。',
-        cmd:`${state.cmdPrefix} https://osu.ppy.sh/b/4832317 5`
+        cmd:`${state.cmdPrefix} 4832317 5`
       };
     case 'all_320':
       return effAcc >= 92
@@ -4613,7 +4613,7 @@ function evaluateAchievement(a) {
         : { feas:'HARD', msg:`目前實戰 ACC ${effAcc.toFixed(1)}，實測 1.88★ 最高 MA 約 3.93:1；建議先升 ACC 與音訊延遲（目標 ACC Lv.75+）再換精度天賦衝。` };
     case 'ur_mid':
       return estUrFloor <= 65
-        ? { feas:'NOW', msg:`目前預估低星 UR 下限約 ${estUrFloor.toFixed(1)}，直接刷 1★~2★ 純 Rice 圖即可破 60~70 UR！`, cmd:`${state.cmdPrefix} https://osu.ppy.sh/b/360801 5` }
+        ? { feas:'NOW', msg:`目前預估低星 UR 下限約 ${estUrFloor.toFixed(1)}，直接刷 1★~2★ 純 Rice 圖即可破 60~70 UR！`, cmd:`${state.cmdPrefix} 360801 5` }
         : { feas:'HARD', msg:`目前實測最低 UR 約 94.5（預估下限 ${estUrFloor.toFixed(1)}）；每 +1 實戰 ACC 約降 1.45 UR，需把 ACC 升到約 Lv.78~82 或搭「人肉節拍器＋準度強迫症」。` };
     case 'ma_20':
       return effAcc >= 90
@@ -4649,7 +4649,7 @@ function evaluateAchievement(a) {
       return {
         feas:'NOW',
         msg:'實測確認非 Ranked 圖不會觸發成就（Graveyard 已打出 Miss > 320 未跳）；推測必須在「Ranked 圖」開 dt hr v2 並挑高 OD（OD 9~10）＋高星讓 Miss 壓過 320（或 50 > 100）。',
-        cmd:`${state.cmdPrefix} https://osu.ppy.sh/b/5732935 dt hr v2`
+        cmd:`${state.cmdPrefix} 5732935 DT HR V2`
       };
     case 'extreme_skew': {
       const diff = maxLv - minLv;
@@ -4670,7 +4670,7 @@ function evaluateAchievement(a) {
       return {
         feas:'NOW',
         msg:'實測 2% LN 純 Rice 圖 UR (96.8) 遠低於 89% LN 圖 (142.2)，且非 Ranked 不觸發成就；請挑「純 Rice（LN ≤ 5%）、Note 數少」的 3.5★~5★ Ranked 圖開 v2 賭 0 個 200/100/50/Miss！',
-        cmd:`${state.cmdPrefix} https://osu.ppy.sh/b/5575808 v2 5`
+        cmd:`${state.cmdPrefix} 5575808 V2 5`
       };
     case 'triple_luck':
       return hasTalent('hunter')
@@ -4735,7 +4735,7 @@ function evaluateAchievement(a) {
       return {
         feas:'NOW',
         msg:'實測非 Ranked 圖（+28% / +338pp）未觸發，代表應限定「Ranked 圖」！找一張你曾打爆掉的 Ranked 圖（如低分／低準度紀錄），改開 ht v2 或 nm 打出高準度大幅反超！',
-        cmd:`${state.cmdPrefix} https://osu.ppy.sh/b/4610729 ht v2`
+        cmd:`${state.cmdPrefix} 4610729 HT V2`
       };
     default:
       return { feas:'SOON', msg:'依條件逐步累積即可解鎖。' };
