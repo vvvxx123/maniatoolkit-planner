@@ -1,5 +1,6 @@
 *.bat
 *.user.js
 push_update.ps1
+HANDOFF.md
 .DS_Store
 Thumbs.db
