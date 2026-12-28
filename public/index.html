@@ -985,7 +985,7 @@ function getDefaultState() {
       { bid:'4095614', title:'Kijibato - w/WWW [4K // Say Hello~]', mod:'DTV2', off:7.40, sun:7.17, len:'2:22', ln:41, core:['CRD','JACK'], notes:3200, pbPP:null, pbAcc:null },
       { bid:'4536681', title:'TEARS OF TRAGEDY - Epitaph [Artificial Flowers]', mod:'DTV2', off:7.45, sun:7.17, len:'3:43', ln:21, core:['CRD','SPD'], notes:4800, pbPP:null, pbAcc:null },
       { bid:'5268054', title:'toby fox - MEGALOVANIA (Camellia Remix) [REVERSE]', mod:'V2', off:8.19, sun:7.40, len:'6:00', ln:59, core:['CRD','REL'], notes:7000, pbPP:null, pbAcc:null },
-      { bid:'5269878', title:'Camellia - Kikai No Tsubasa [Celtic Gearheart]', mod:'HTV2', off:8.29, sun:7.51, len:'11:07', ln:59, core:['CRD','REL'], notes:12000, pbPP:null, pbAcc:null },
+      { bid:'5269878', title:'Camellia - Kikai No Tsubasa [Celtic Gearheart]', mod:'HTV2', off:8.29, sun:7.51, len:'11:07', ln:59, core:['CRD','REL'], notes:14894, pbPP:null, pbAcc:null },
       { bid:'5058169', title:'beatMARIO - Flandre-S (Camellia Remix) [Calamity]', mod:'V2', off:8.48, sun:7.55, len:'4:14', ln:30, core:['CRD','SPD'], notes:6000, pbPP:null, pbAcc:null },
       { bid:'5575205', title:'Gardens - Counting Breaths feat. eili [Cycles]', mod:'V2', off:8.66, sun:7.59, len:'5:35', ln:48, core:['CRD','REL'], notes:7000, pbPP:null, pbAcc:null },
       { bid:'5280625', title:'Camellia - magical, very magical world [farewell]', mod:'V2', off:8.59, sun:7.63, len:'4:02', ln:48, core:['CRD','JACK'], notes:6046, pbPP:null, pbAcc:null },
@@ -1699,6 +1699,9 @@ function rawPredictA320(mapObj, opts = {}) {
   const minPlay = Math.min(eff.ACC, eff.SPD, eff.STA, eff.JACK, eff.CRD, eff.REL, eff.TECH);
   const extremeShortPen = Math.max(0, (effPower - minPlay) - 24.0) * 0.32 * (hasTalent('hex') ? 0.72 : 1.0);
   effPower -= extremeShortPen;
+  // Extreme asymmetric core imbalance guard (consistent with predictDan for e.g. JACK=20 / TECH=80 builds)
+  const coreDiffMap = Math.abs(eff[core[0]] - eff[core[1]]);
+  effPower -= Math.max(0, coreDiffMap - 25.0) * 0.14;
   // LN Wall hold-stamina & multi-finger pressure relief
   if (hasTalent('lnwall') && lnPct >= 30) effPower += 2.2;
 
