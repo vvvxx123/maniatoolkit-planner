@@ -514,7 +514,7 @@
   <div id="tab-quiz" class="panel">
     <div class="card">
       <h2>
-        <span>🔤 osu!mania 開字母猜歌一鍵解題器（4K ＋ 7K Ranked ＆ Loved 全收錄）</span>
+        <span>🔤 osu!mania 開字母猜歌一鍵解題器（全鍵制 Ranked ＆ Loved 全收錄）</span>
         <span class="flex-row">
           <span id="quiz-db-status" style="font-size:12px;color:var(--muted);">載入題庫中...</span>
           <button class="btn sm sec" id="btn-sync-titles" title="從鏡像站增量補抓最新 Ranked / Loved 4K+7K 譜面">🔄 同步最新圖譜</button>
@@ -525,9 +525,9 @@
         <div>
           <textarea id="quiz-board" style="min-height:220px;" placeholder="直接從 Discord 整段貼上猜歌題目板！例如：&#10; 1. U**ou*e* *i*a*e&#10; 2. I  ✔ (某某)&#10; 3. *e*i*e&#10; 6. *e *o*e *a***o*e&#10;...&#10;&#10;系統會自動略過已解 (✔) 題目、自動偵測已開字母並對全 4K/7K Ranked+Loved 圖庫精準比對！"></textarea>
           <div class="flex-row" style="margin-top:8px;">
-            <input type="text" id="quiz-extra-rev" placeholder="額外排除已開卻沒出現的字母（槓龜字母，如 zxq）" style="flex:1;min-width:220px;" />
+            <input type="text" id="quiz-extra-rev" placeholder="貼上機器人已開字母（例：a, e, i, q, !, ., 1 或 zxq，自動排除所有已開字元）" style="flex:1;min-width:220px;" />
             <select id="quiz-keys">
-              <option value="ALL">4K ＋ 7K 全部</option>
+              <option value="ALL">全鍵制（含 4K/7K/他鍵）</option>
               <option value="4K">僅 4K</option>
               <option value="7K">僅 7K</option>
             </select>
@@ -568,7 +568,7 @@
             <span style="font-size:12px;color:var(--muted);font-weight:700;">版型 / 字數：</span>
             <input type="text" id="wd-pattern" value="5" placeholder="貼 ___ ___ ____ 或輸入 3 3 4 或 5" style="flex:1;min-width:180px;max-width:260px;padding:4px 8px;font-size:12.5px;font-weight:700;font-family:monospace;" title="可直接貼 DC 題目底線（___ ___ ____）、輸入每詞字數（3 3 4），或輸入單字字數（5）" />
             <select id="wd-keys" style="padding:3px 7px;font-size:12px;">
-              <option value="ALL">4K ＋ 7K</option>
+              <option value="ALL">全鍵制</option>
               <option value="4K">僅 4K</option>
               <option value="7K">僅 7K</option>
             </select>
@@ -4221,7 +4221,11 @@ function filterTitleRow(r, keysMode, statusMode) {
 }
 
 function formatKeyBadge(km) {
-  return km === 3 ? '4K+7K' : km === 2 ? '7K' : '4K';
+  const parts = [];
+  if (km & 1) parts.push('4K');
+  if (km & 2) parts.push('7K');
+  if (km & 4) parts.push('他K');
+  return parts.join('+') || 'Mania';
 }
 
 function dedupeTitleHits(rows) {
@@ -4244,11 +4248,46 @@ function dedupeTitleHits(rows) {
   return [...map.values()].sort((a, b) => b.plays - a.plays);
 }
 
+function escapeCharClass(ch) {
+  return ch.replace(/[\\\]\-\^]/g, '\\$&');
+}
+
+function parseRevealedTokens(rawStr, targetSet) {
+  let s = String(rawStr || '').trim();
+  if (!s || s === '無' || s === '无' || /^none$/i.test(s)) return;
+  s = s.replace(/^(?:已翻開|已開字母|已開|開過)[：:\s]*/, '').trim();
+  if (!s) return;
+  // Detect if comma itself was explicitly opened (e.g. "a, ,, b" or "a, , b")
+  if (/(?:^|[,，、])\s*,\s*(?:[,，、]|$)/.test(s)) targetSet.add(',');
+  if (/[,，、]/.test(s)) {
+    s.split(/[,，、]+/).forEach(part => {
+      const tok = part.trim();
+      if (!tok) return;
+      if (tok.length === 1) targetSet.add(tok.toLowerCase());
+      else if (/^[a-zA-Z0-9]+$/.test(tok)) {
+        for (const ch of tok) targetSet.add(ch.toLowerCase());
+      } else {
+        // Space-separated symbols/chars inside a segment
+        tok.split(/\s+/).forEach(sub => {
+          if (sub.length === 1) targetSet.add(sub.toLowerCase());
+        });
+      }
+    });
+  } else {
+    for (const ch of s) {
+      if (!/\s/.test(ch)) targetSet.add(ch.toLowerCase());
+    }
+  }
+}
+
 function buildMaskRegex(pattern, revealedSet, strictCase, exclRev) {
   let revClass = '';
   if (exclRev && revealedSet.size > 0) {
+    const added = new Set();
     for (const ch of revealedSet) {
-      revClass += escapeRx(ch.toLowerCase()) + escapeRx(ch.toUpperCase());
+      const lo = ch.toLowerCase(), hi = ch.toUpperCase();
+      if (!added.has(lo)) { revClass += escapeCharClass(lo); added.add(lo); }
+      if (!added.has(hi)) { revClass += escapeCharClass(hi); added.add(hi); }
     }
   }
   let rx = '^';
@@ -4280,22 +4319,12 @@ function solveQuizBoard() {
   const revealed = new Set();
 
   // Auto-read "已翻開： a, e, i, o, u" directly from DC board (captures miss letters too!)
-  const revHeaderM = raw.match(/已翻開[：:]\s*([^\n｜|]+)/);
-  if (revHeaderM) {
-    const revStr = revHeaderM[1].trim();
-    if (revStr && revStr !== '無' && revStr !== '无' && !/^none$/i.test(revStr)) {
-      revStr.split(/[\s,，、\/]+/).forEach(tok => {
-        if (tok.length === 1) revealed.add(tok.toLowerCase());
-        else if (/^[a-zA-Z0-9]+$/.test(tok)) {
-          for (const ch of tok) revealed.add(ch.toLowerCase());
-        }
-      });
-    }
-  }
+  const revHeaderM = raw.match(/(?:已翻開|已開字母|已開)[：:]\s*([^\n｜|]+)/);
+  if (revHeaderM) parseRevealedTokens(revHeaderM[1], revealed);
 
   for (const ln of lines) {
     if (/[✔✓✅]/.test(ln)) continue;
-    if (/^(?:📊|•|已翻開|規則|鍵制|狀態|猜歌名|翻字母|結束)/.test(ln)) continue;
+    if (/^(?:📊|•|已翻開|已開|規則|鍵制|狀態|猜歌名|翻字母|結束)/.test(ln)) continue;
     const m = ln.match(/^(\d+)\s*[\.、\)]\s*(.+)$/);
     if (!m && !/^[\*\?\w\s\-\'\"\/\(\)\!\.\:\&\+]+$/.test(ln)) continue;
     const num = m ? m[1] : String(unsolved.length + 1);
@@ -4306,10 +4335,7 @@ function solveQuizBoard() {
       if (/[a-zA-Z0-9]/.test(ch)) revealed.add(ch.toLowerCase());
     }
   }
-  const extraRev = document.getElementById('quiz-extra-rev').value || '';
-  for (const ch of extraRev) {
-    if (!/\s/.test(ch)) revealed.add(ch.toLowerCase());
-  }
+  parseRevealedTokens(document.getElementById('quiz-extra-rev').value || '', revealed);
 
   if (!unsolved.length) {
     outEl.innerHTML = `<div class="note warn">沒有偵測到含 <code>*</code> 的未解題目（已帶 ✔ 的題目會自動略過）。</div>`;
@@ -4379,7 +4405,7 @@ function solveQuizBoard() {
 
   outEl.innerHTML = `
     <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">
-      已偵測 <b>${unsolved.length} 題</b>未解 ｜ 已翻開／排除：<code>${[...revealed].sort().join(' ').toUpperCase() || '無'}</code>
+      已偵測 <b>${unsolved.length} 題</b>未解（已自動套用 ${revealed.size} 個已開字元排除規則）
     </div>
     ${cards}
   `;

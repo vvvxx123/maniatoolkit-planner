@@ -939,19 +939,20 @@ async function handleTitlesSync() {
       for (const s of arr) {
         const id = Number(s.id);
         if (!id || seen.has(id)) continue;
-        let has4 = false, has7 = false;
+        let has4 = false, has7 = false, hasOther = false;
         if (Array.isArray(s.beatmaps)) {
           for (const bm of s.beatmaps) {
             if (Number(bm.mode_int) === 3) {
               const k = Math.round(Number(bm.cs));
               if (k === 4) has4 = true;
               else if (k === 7) has7 = true;
+              else hasOther = true;
             }
           }
         }
-        if (!has4 && !has7) continue;
+        if (!has4 && !has7 && !hasOther) continue;
         seen.add(id);
-        const km = (has4 ? 1 : 0) + (has7 ? 2 : 0);
+        const km = (has4 ? 1 : 0) + (has7 ? 2 : 0) + (hasOther ? 4 : 0);
         rows.push([id, String(s.title || ''), String(s.artist || ''), q.status, km, Number(s.play_count) || 0]);
       }
     }
