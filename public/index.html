@@ -343,6 +343,25 @@
         </div>
       </div>
     </div>
+
+    <div class="card" id="weekly-tp-card">
+      <h2>
+        <span>📅 1～7 天 TP 獲取＆最優分配模擬（預期總 PP ／ 段位進度）</span>
+        <span class="flex-row" style="gap:6px;">
+          <select id="tp-plan-goal" style="padding:3px 7px;font-size:12px;">
+            <option value="PP">目標：極限衝總 PP</option>
+            <option value="BOTH">目標：常規＋LN 雙段位並進</option>
+            <option value="LN">目標：專衝 LN 段位</option>
+            <option value="REG">目標：專衝常規段位</option>
+          </select>
+          <label class="checkbox-pill" style="padding:3px 8px;font-size:12px;" title="勾選：模擬每次點能力時先切對應打折天賦（-18%，若已有六邊形再疊 -6%）；未勾選：以目前裝備天賦的實際折扣計算">
+            <input type="checkbox" id="tp-plan-opt-disc" /> 🏷️ 模擬切換最佳打折天賦
+          </label>
+        </span>
+      </h2>
+      <div id="tp-plan-meta" style="font-size:12px;color:var(--muted);margin-bottom:8px;"></div>
+      <div id="tp-plan-box"></div>
+    </div>
   </div>
 
   <!-- TAB 2: MAPS -->
@@ -1771,11 +1790,13 @@ let _calibProfileCache = null;
 let _danPlanCache = new Map();
 let _danTalentCache = new Map();
 let _ppTalentCache = new Map();
+let _weeklyPlanCache = new Map();
 function invalidateMathCaches() {
   _calibProfileCache = null;
   _danPlanCache.clear();
   _danTalentCache.clear();
   _ppTalentCache.clear();
+  _weeklyPlanCache.clear();
 }
 
 function getCalibContextKey(modStr, lnPct) {
@@ -2584,6 +2605,340 @@ function renderTalentRecommender() {
 
   html += `<div style="font-size:11px;color:var(--muted);margin-top:4px;">⚠️ 減傷／降擴散型天賦（長條壁壘、反鍵異形、羽量放鍵、讀譜大師等）含推測係數，實際體感可用「📥 貼上 DC 結算」分情境自動校準。</div>`;
   box.innerHTML = html;
+}
+
+// ==================== 1–7 DAY TP ACQUISITION & OPTIMAL ALLOCATION PLANNER ====================
+function withSimStats(simStats, fn) {
+  const prev = state.stats;
+  state.stats = simStats;
+  try { return fn(); } finally { state.stats = prev; }
+}
+
+function estimatePlanTPCost(lv, statKey, optDisc = false) {
+  if (!optDisc) return estimateTPCost(lv, statKey);
+  const nextLv = (Number(lv) || 0) + 1;
+  const base = Math.max(1, roundHalfToEven((nextLv * nextLv) / 160.4));
+  let mult = hasTalent('hex') ? 0.94 : 1.0;
+  if (statKey && statKey !== 'FOC') mult *= 0.82; // matching pair-discount talent
+  return Math.max(1, Math.floor(base * mult + 1e-9));
+}
+
+function getPairDiscountTalentName(statKey) {
+  if (statKey === 'SPD' || statKey === 'JACK') return '⚡高速連打';
+  if (statKey === 'CRD' || statKey === 'REL') return '🌊長條血統';
+  if (statKey === 'STA' || statKey === 'TECH') return '🧭讀譜耐力';
+  if (statKey === 'ACC' || statKey === 'CON') return '🎯準度強迫症';
+  return '';
+}
+
+function simulateExpectedTotalPP(simStats, bp, rankedPool, maxImproveMaps = 24) {
+  return withSimStats(simStats, () => {
+    const bestByBidPred = new Map();
+    let topSingle = 0;
+    for (const m of rankedPool) {
+      const pp = predictMap(m, false).pp;
+      if (pp > topSingle) topSingle = pp;
+      const k = String(m.bid);
+      const prev = bestByBidPred.get(k);
+      if (!prev || pp > prev.pp) bestByBidPred.set(k, { bid: k, pp });
+    }
+    const gains = [];
+    for (const [bid, obj] of bestByBidPred.entries()) {
+      const old = bp.bestByBid.get(bid);
+      const oldPP = old ? old.pp : 0;
+      if (obj.pp > oldPP + 0.5) {
+        gains.push({ bid, newPP: obj.pp, oldPP, diff: obj.pp - oldPP });
+      }
+    }
+    gains.sort((a, b) => b.newPP - a.newPP);
+    const applied = gains.slice(0, maxImproveMaps);
+    const nextList = [...bp.fullPPs];
+    for (const g of applied) {
+      if (g.oldPP > 0) {
+        const idx = nextList.findIndex(v => Math.abs(v - g.oldPP) < 1e-6);
+        if (idx >= 0) nextList[idx] = g.newPP;
+        else nextList.push(g.newPP);
+      } else {
+        nextList.push(g.newPP);
+      }
+    }
+    nextList.sort((a, b) => b - a);
+    let total = 0;
+    const lim = Math.min(100, nextList.length);
+    for (let i = 0; i < lim; i++) total += nextList[i] * Math.pow(0.95, i);
+    return { totalPP: total, topSinglePP: topSingle, improvedCnt: applied.length };
+  });
+}
+
+function computeWeeklyTPPlan(goal = 'PP', optDisc = false) {
+  const cacheKey = `${goal}|${optDisc ? 1 : 0}`;
+  if (_weeklyPlanCache.has(cacheKey)) return _weeklyPlanCache.get(cacheKey);
+
+  // Warm personal calibration cache BEFORE swapping state.stats
+  getCalibProfile();
+  const bp = buildBPProfile();
+  const daily = getDailyTPIncome();
+  const startTP = Math.max(0, Number(state.tp) || 0);
+
+  // Build deduplicated Top-48 Ranked map pool for fast & accurate PP evaluation
+  const validRanked = state.maps.filter(m => !m.capped && m.ranked !== false);
+  const scoredInit = validRanked.map(m => ({ m, p: predictMap(m, false) })).sort((a, b) => b.p.pp - a.p.pp);
+  const poolSet = new Map();
+  const addToPool = (arr, lim) => {
+    let n = 0;
+    for (const x of arr) {
+      const k = `${x.m.bid}|${canonMod(x.m.mod)}`;
+      if (!poolSet.has(k)) { poolSet.set(k, x.m); n++; if (n >= lim) break; }
+    }
+  };
+  addToPool(scoredInit, 36);
+  addToPool(scoredInit.filter(x => (x.m.ln ?? 50) <= 20), 6);
+  addToPool(scoredInit.filter(x => String(x.m.mod).toUpperCase().includes('DT')), 6);
+  const rankedPool = [...poolSet.values()];
+  const fastEvalMaps = rankedPool.slice(0, 12);
+
+  // Unpassed Dan tracks sorted by tier
+  const unpassedReg = state.dans.filter(d => !d.isLN && !d.passed).sort((a, b) => (a.tier || 99) - (b.tier || 99));
+  const unpassedLN = state.dans.filter(d => d.isLN && !d.passed).sort((a, b) => (a.tier || 99) - (b.tier || 99));
+
+  const pickNextDan = (list, sim) => {
+    if (!list.length) return null;
+    return list.find(d => predictDan(d, false, sim).acc < d.targetAcc) || list[list.length - 1];
+  };
+
+  const evalObjective = (sim) => {
+    if (goal === 'PP') {
+      if (!fastEvalMaps.length) return 0;
+      return withSimStats(sim, () => {
+        let s = 0;
+        for (let i = 0; i < fastEvalMaps.length; i++) {
+          const m = fastEvalMaps[i];
+          const w = Math.pow(0.92, i);
+          s += predictMap(m, false).pp * w;
+        }
+        return s;
+      });
+    }
+    const targets = [];
+    if (goal === 'REG' || goal === 'BOTH') {
+      const r = pickNextDan(unpassedReg, sim);
+      if (r) targets.push(r);
+    }
+    if (goal === 'LN' || goal === 'BOTH') {
+      const l = pickNextDan(unpassedLN, sim);
+      if (l) targets.push(l);
+    }
+    if (!targets.length) return 0;
+    let sum = 0;
+    for (const d of targets) sum += predictDan(d, false, sim).acc;
+    return sum;
+  };
+
+  const baseEval = simulateExpectedTotalPP({ ...state.stats }, bp, rankedPool, 24);
+  const baseTotalRef = Math.max(Number(state.totalPP) || 0, bp.baseTotal);
+  const baseRegDan = unpassedReg[0] || null;
+  const baseLNDan = unpassedLN[0] || null;
+  const baseRegAcc = baseRegDan ? predictDan(baseRegDan, false, state.stats).acc : null;
+  const baseLNAcc = baseLNDan ? predictDan(baseLNDan, false, state.stats).acc : null;
+
+  const sim = { ...state.stats };
+  let wallet = startTP;
+  let totalSpent = 0;
+  const days = [];
+  const playKeys = ['ACC', 'SPD', 'STA', 'JACK', 'CRD', 'REL', 'TECH'];
+
+  for (let day = 1; day <= 7; day++) {
+    wallet += daily.total;
+    const dayStart = { ...sim };
+    let daySpent = 0;
+    const dayAdded = {};
+    const dayCost = {};
+
+    for (let guard = 0; guard < 180; guard++) {
+      const baseScore = evalObjective(sim);
+      // Detect tied gameplay minimum axes using full effective stats (prevents 1-step greedy blindness when e.g. ACC & SPD tie for minPlay)
+      const effSnap = withSimStats(sim, () => getEffectiveStats({ isV2: goal !== 'REG', isDT: false, isHR: false, lenSec: 300, lnPct: goal === 'REG' ? 10 : 60 }).withTalent);
+      const playEffs = playKeys.map(k => ({ k, lv: sim[k], eff: effSnap[k] }));
+      const minE = Math.min(...playEffs.map(x => x.eff));
+      const tiedMin = playEffs.filter(x => x.lv < 100 && x.eff <= minE + 0.6).map(x => x.k);
+
+      let bestK = null, bestEff = 0, bestCost = 0;
+      for (const s of STATS) {
+        const k = s.key;
+        if (sim[k] >= 100) continue;
+        const cost = estimatePlanTPCost(sim[k], k, optDisc);
+        if (cost > wallet) continue;
+        sim[k]++;
+        const gain = evalObjective(sim) - baseScore;
+        sim[k]--;
+        let eff = gain / Math.max(1, cost);
+
+        // Bundle lookahead when multiple gameplay axes are tied at minPlay
+        if (tiedMin.length >= 2 && tiedMin.includes(k)) {
+          let bCost = 0;
+          for (const tk of tiedMin) bCost += estimatePlanTPCost(sim[tk], tk, optDisc);
+          if (bCost <= wallet) {
+            for (const tk of tiedMin) sim[tk]++;
+            const bGain = evalObjective(sim) - baseScore;
+            for (const tk of tiedMin) sim[tk]--;
+            const bEff = bGain / Math.max(1, bCost);
+            if (bEff > eff) eff = bEff;
+          }
+        }
+        if (eff > bestEff + 1e-9) {
+          bestEff = eff;
+          bestK = k;
+          bestCost = cost;
+        }
+      }
+      if (!bestK) break;
+      sim[bestK]++;
+      wallet -= bestCost;
+      daySpent += bestCost;
+      totalSpent += bestCost;
+      dayAdded[bestK] = (dayAdded[bestK] || 0) + 1;
+      dayCost[bestK] = (dayCost[bestK] || 0) + bestCost;
+    }
+
+    const upgrades = Object.keys(dayAdded)
+      .map(k => ({ key: k, zh: STAT_MAP[k]?.zh || k, from: dayStart[k], to: sim[k], added: dayAdded[k], cost: dayCost[k] }))
+      .sort((a, b) => b.cost - a.cost || b.added - a.added);
+
+    const ppRes = simulateExpectedTotalPP(sim, bp, rankedPool, Math.min(28, 8 + day * 3));
+
+    // Summarize Dan progress on both tracks
+    const evalTrack = (list) => {
+      if (!list.length) return { cleared: [], next: null };
+      const cleared = [];
+      let next = null;
+      for (const d of list) {
+        const pM = predictDan(d, false, sim);
+        const pH = predictDan(d, true, sim);
+        const shortName = d.name.split('（')[0].replace(/^常規\s*\d+段・?/, '').replace(/^LN\s*\d+段・?/, '').trim() || d.name.split('（')[0];
+        const label = (d.isLN ? 'LN ' : '常規 ') + shortName;
+        if (pM.acc >= d.targetAcc) {
+          cleared.push({ label, acc: pM.acc, steady: true });
+        } else {
+          next = { label, acc: pM.acc, hiAcc: pH.acc, target: d.targetAcc, gamble: pH.acc >= d.targetAcc };
+          break;
+        }
+      }
+      return { cleared, next };
+    };
+
+    days.push({
+      day,
+      cumBudget: startTP + day * daily.total,
+      daySpent,
+      totalSpent,
+      walletLeft: wallet,
+      upgrades,
+      statsSnap: { ...sim },
+      expTotalPP: Math.max(baseTotalRef, ppRes.totalPP),
+      netPPGain: Math.max(0, ppRes.totalPP - baseTotalRef),
+      topSinglePP: ppRes.topSinglePP,
+      regTrack: evalTrack(unpassedReg),
+      lnTrack: evalTrack(unpassedLN)
+    });
+  }
+
+  const out = {
+    daily, startTP, baseTotalRef, baseTopSingle: baseEval.topSinglePP,
+    baseRegDan, baseRegAcc, baseLNDan, baseLNAcc,
+    finalStats: { ...sim }, days
+  };
+  _weeklyPlanCache.set(cacheKey, out);
+  return out;
+}
+
+function renderWeeklyTPPlanner() {
+  const metaEl = document.getElementById('tp-plan-meta');
+  const boxEl = document.getElementById('tp-plan-box');
+  if (!metaEl || !boxEl) return;
+  const goal = document.getElementById('tp-plan-goal')?.value || 'PP';
+  const optDisc = !!document.getElementById('tp-plan-opt-disc')?.checked;
+  const plan = computeWeeklyTPPlan(goal, optDisc);
+
+  const curDiscNames = ['hex','fastkey','lnblood','readstam','accocd'].filter(id => hasTalent(id)).map(id => TALENT_MAP[id]?.name);
+  const discTxt = optDisc
+    ? (hasTalent('hex') ? '模擬切換最佳打折天賦（六邊形 -6% ＋ 對應雙軸 -18%）' : '模擬切換最佳打折天賦（對應雙軸 -18%）')
+    : (curDiscNames.length ? `依目前天賦折扣（${curDiscNames.join('、')}）` : '目前無修練折扣天賦');
+
+  metaEl.innerHTML =
+    `💰 目前持有 <b>${plan.startTP} TP</b> ＋ 每日預估收入 <b style="color:var(--green);">+${plan.daily.total} TP</b>` +
+    `（修練上限 ${plan.daily.cap} ＋ 簽到 ${plan.daily.checkin} ＋ Wordle ${plan.daily.wordle}） ｜ 🏷️ ${discTxt}`;
+
+  const fmtTrack = (tr) => {
+    const parts = [];
+    if (tr.cleared.length) {
+      const lastC = tr.cleared[tr.cleared.length - 1];
+      parts.push(`<span class="badge b-t0" style="font-size:10.5px;padding:1px 6px;">✅ ${lastC.label} ${lastC.acc.toFixed(1)}%</span>`);
+    }
+    if (tr.next) {
+      if (tr.next.gamble) {
+        parts.push(`<span class="badge b-gamba" style="font-size:10.5px;padding:1px 6px;">⚡ ${tr.next.label} ${tr.next.acc.toFixed(1)}%（可賭）</span>`);
+      } else {
+        parts.push(`<span style="color:var(--muted);font-size:11.5px;">${tr.next.label} ${tr.next.acc.toFixed(1)}%/${tr.next.target.toFixed(0)}%</span>`);
+      }
+    }
+    return parts.join(' ');
+  };
+
+  const rowsHtml = plan.days.map(d => {
+    const upgHtml = d.upgrades.length
+      ? d.upgrades.map(u => `<span class="badge b-mod" style="font-size:11px;margin:1px 2px;">${u.key} ${u.from}→${u.to} <span style="color:#94a3b8;">(${u.cost})</span></span>`).join('')
+      : `<span style="color:var(--muted);font-size:11.5px;">存點待升下一級</span>`;
+    const swapHint = optDisc && d.upgrades.length
+      ? [...new Set(d.upgrades.map(u => getPairDiscountTalentName(u.key)).filter(Boolean))].join(' / ')
+      : '';
+    const regHtml = fmtTrack(d.regTrack);
+    const lnHtml = fmtTrack(d.lnTrack);
+    const danHtml = [lnHtml, regHtml].filter(Boolean).join('<br>') || `<span style="color:var(--green);font-size:11.5px;">全段位已通關</span>`;
+    return `
+      <tr>
+        <td class="num">
+          <b>第 ${d.day} 天</b><br>
+          <span style="font-size:11px;color:var(--muted);">累計 ${d.cumBudget.toLocaleString()} TP</span>
+        </td>
+        <td style="line-height:1.7;">
+          ${upgHtml}
+          ${swapHint ? `<div style="font-size:10.5px;color:#6ee7b7;margin-top:2px;">🏷️ 切 ${swapHint}</div>` : ''}
+          <div style="font-size:10.5px;color:var(--muted);">當日花費 ${d.daySpent} TP（餘 ${d.walletLeft} TP）</div>
+        </td>
+        <td class="num">
+          <b style="color:var(--cyan);font-size:13.5px;">${d.expTotalPP.toLocaleString('en-US', { minimumFractionDigits:0, maximumFractionDigits:0 })} pp</b>
+          <span class="gain-pos" style="font-size:11.5px;margin-left:4px;">+${d.netPPGain.toFixed(0)}</span><br>
+          <span style="font-size:11px;color:var(--muted);">單曲上限 ~${d.topSinglePP.toFixed(0)} pp</span>
+        </td>
+        <td style="line-height:1.65;">${danHtml}</td>
+      </tr>
+    `;
+  }).join('');
+
+  const finalBadges = STATS.map(s => {
+    const f = plan.finalStats[s.key], o = state.stats[s.key];
+    const diff = f - o;
+    return `<span style="margin-right:8px;white-space:nowrap;">${s.key} <b style="color:${diff > 0 ? '#34d399' : '#cbd5e1'};">${f}</b>${diff > 0 ? `<small style="color:#6ee7b7;">(+${diff})</small>` : ''}</span>`;
+  }).join('');
+
+  boxEl.innerHTML = `
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:110px;">天數 / 累計 TP</th>
+            <th>當日建議升級配點</th>
+            <th style="width:175px;">預期模擬總 PP</th>
+            <th style="width:230px;">預期段位進度（LN / 常規）</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>
+    <div class="note" style="margin-top:8px;font-size:12px;">
+      🏁 <b>第 7 天結束預測面板</b>：${finalBadges}
+    </div>
+  `;
 }
 
 // ==================== UI RENDERERS ====================
@@ -3736,10 +4091,11 @@ function renderTabIfDirty(tab, light = false) {
     renderTalents();
     if (light) {
       clearTimeout(_trecTimer);
-      _trecTimer = setTimeout(renderTalentRecommender, 180);
+      _trecTimer = setTimeout(() => { renderTalentRecommender(); renderWeeklyTPPlanner(); }, 180);
     } else {
       clearTimeout(_trecTimer);
       renderTalentRecommender();
+      renderWeeklyTPPlanner();
     }
   }
   else if (tab === 'maps') renderMapsTable();
@@ -3779,6 +4135,10 @@ document.getElementById('radar-ctx').addEventListener('change', () => renderStat
     renderTalentRecommender();
     if (_activeTab === 'dan') renderDanAndHistory(); else _dirtyTabs.dan = true;
   });
+});
+['tp-plan-goal', 'tp-plan-opt-disc'].forEach(id => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('change', renderWeeklyTPPlanner);
 });
 document.getElementById('btn-restore-talents')?.addEventListener('click', () => {
   if (!window._savedTalentsBackup) return;
