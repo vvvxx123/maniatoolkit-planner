@@ -1059,7 +1059,7 @@ function getDefaultState() {
 }
 
 const STORAGE_KEY = 'maniatoolkit_dashboard_pages_v1';
-const MODEL_VER = 20;
+const MODEL_VER = 21;
 let state = loadState();
 function isStatsAnchored(st = state) {
   if (!st || !st.stats) return false;
@@ -1699,13 +1699,15 @@ function rawPredictA320(mapObj, opts = {}) {
   const shortboardGap = Math.max(0, cAvg - minCore);
   effPower -= shortboardGap * (hasTalent('hex') ? 0.08 : 0.13);
 
-  // Gameplay-wide extreme shortboard penalty (calibrated from 100/100/0-20 builds: triggers only when weakest gameplay axis lags >24 behind effPower)
+  // Gameplay-wide Rice-scaled extreme shortboard penalty (5-player 186-play calibrated: ZERO impact when effPower - minPlay <= 22; scales with Rice ratio on hybrid/rice charts!)
   const minPlay = Math.min(eff.ACC, eff.SPD, eff.STA, eff.JACK, eff.CRD, eff.REL, eff.TECH);
-  const extremeShortPen = Math.max(0, (effPower - minPlay) - 24.0) * 0.32 * (hasTalent('hex') ? 0.72 : 1.0);
+  const riceFrac = Math.max(0.0, Math.min(1.0, (100.0 - lnPct) / 100.0));
+  const extRate = 0.10 + 0.78 * riceFrac;
+  const extremeShortPen = Math.max(0, (effPower - minPlay) - 22.0) * extRate * (hasTalent('hex') ? 0.72 : 1.0);
   effPower -= extremeShortPen;
-  // Extreme asymmetric core imbalance guard (calibrated from 10-run Street - Phi & Gamma/Delta JACK=20/TECH=79 runs)
+  // Extreme asymmetric core imbalance guard (calibrated across Street - Phi & Gamma/Delta JACK=20/TECH=79 runs)
   const coreDiffMap = Math.abs(eff[core[0]] - eff[core[1]]);
-  effPower -= Math.max(0, coreDiffMap - 20.0) * 0.28;
+  effPower -= Math.max(0, coreDiffMap - 20.0) * 0.16;
   // LN Wall hold-stamina & multi-finger pressure relief
   if (hasTalent('lnwall') && lnPct >= 30) effPower += 2.2;
 
@@ -2056,7 +2058,7 @@ function predictMap(mapObj, isTenPull = false) {
   const emp = getMapEmpiricalProfile(mapObj, base.a320);
   let meanA320 = base.a320 + calib;
   let sigma = priorSigma;
-  const accSlopeM = eff.ACC < 63 ? 0.00032 : 0.00055;
+  const accSlopeM = eff.ACC < 63 ? 0.00010 : 0.00055;
   const accCeil = Math.min(0.994, 0.978 + (eff.ACC - 63) * accSlopeM + (!isV2 ? 0.004 : 0) + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
   if (emp && emp.totalRuns >= 1) {
     const rawRes = emp.snapBias != null ? (emp.snapBias - calib) : (emp.meanA320 - meanA320);
@@ -2087,8 +2089,8 @@ function predictMap(mapObj, isTenPull = false) {
   const a320High = Math.min(0.997, meanA320 + rollBoost);
 
   const { ur, ma, urFloor } = estimateURandMA(mapObj, a320, base.gap);
-  // Display ScoreV2 (w=305) vs ScoreV1 (w=300 where 300=100%!) — shift scales smoothly with eff.ACC (ACC 30 -> +1.9%, ACC 63 -> +1.28%)
-  const v2Shift = (isHR ? 0.0175 : 0.0128) + Math.max(-0.003, Math.min(0.009, (63 - eff.ACC) * 0.00018));
+  // Display ScoreV2 (w=305) vs ScoreV1 (w=300 where 300=100%!) — shift synced with danShift low-ACC cap (+0.30%, matching ACC=20 +1.50% real runs)
+  const v2Shift = (isHR ? 0.0175 : 0.0128) + Math.max(-0.003, Math.min(0.003, (63 - eff.ACC) * 0.00015));
   const v2Acc = Math.min(99.95, (a320 + v2Shift) * 100);
   const ratio300Penalty = (1.0 / (1.0 + Math.max(0.5, ma))) * (20.0 / 320.0);
   const v1Acc = Math.min(100.00, (a320 + ratio300Penalty) * 100);
@@ -2182,13 +2184,15 @@ function predictDan(d, isHighRoll = false, statOverride = null, periphOverride =
   const minAxis = keyAxes.length ? Math.min(...keyAxes.map(k => eff[k] || 50)) : effPower;
   const shortPen = Math.max(0, effPower - minAxis) * (hasTalent('hex') ? 0.08 : 0.13);
   effPower -= shortPen;
-  // Extreme gameplay-wide shortboard guard (matches rawPredictA320 for 100/100/0-20 builds)
+  // Extreme gameplay-wide Rice-scaled shortboard guard (synced with v21 rawPredictA320 for 100/100/0-20 builds)
   const minPlayDan = Math.min(eff.ACC, eff.SPD, eff.STA, eff.JACK, eff.CRD, eff.REL, eff.TECH);
-  effPower -= Math.max(0, (effPower - minPlayDan) - 24.0) * 0.28 * (hasTalent('hex') ? 0.72 : 1.0);
+  const riceFracDan = d.isLN ? 0.28 : 0.88;
+  const extRateDan = 0.10 + 0.72 * riceFracDan;
+  effPower -= Math.max(0, (effPower - minPlayDan) - 22.0) * extRateDan * (hasTalent('hex') ? 0.72 : 1.0);
   // Extreme asymmetric core imbalance guard (e.g., JACK=20 / TECH=80 on Gamma/Delta)
   if (d.core && d.core.length >= 2) {
     const coreDiff = Math.abs((eff[d.core[0]] || 50) - (eff[d.core[1]] || 50));
-    effPower -= Math.max(0, coreDiff - 20.0) * 0.28;
+    effPower -= Math.max(0, coreDiff - 20.0) * 0.18;
   }
   if (hasTalent('lnwall') && d.isLN) effPower += 2.2;
 
@@ -2223,10 +2227,12 @@ function predictDan(d, isHighRoll = false, statOverride = null, periphOverride =
   if (hasTalent('feather') && d.isLN) a320 += 0.0030;
   if (hasTalent('lnwall') && d.isLN) a320 += 0.0032;
   const rollBoost = isHighRoll ? (hasTalent('hunter') ? 0.014 : 0.010) : 0;
-  a320 = Math.max(0.60, Math.min(0.996, a320 + rollBoost));
+  const a320Unclamped = Math.min(0.996, a320 + rollBoost);
+  a320 = Math.max(0.60, a320Unclamped);
   const danShift = (d.isLN ? 0.0124 : 0.0175) + Math.max(-0.003, Math.min(0.003, (63 - eff.ACC) * 0.00015));
   const acc = Math.min(99.95, (a320 + danShift) * 100);
-  return { acc, a320, val, effPower, gap, weights: w };
+  const rawAcc = Math.min(99.95, (a320Unclamped + danShift) * 100);
+  return { acc, rawAcc, a320, val, effPower, gap, weights: w, eff };
 }
 
 function getDailyTPCap() {
@@ -2253,28 +2259,43 @@ function computeCheapestDanPlan(d, isHighRoll = false, periphOverride = null) {
     return res0;
   }
   const weights = basePred.weights || {};
-  const candKeys = Object.keys(weights).filter(k => weights[k] > 0);
+  const playKeys = ['ACC', 'SPD', 'STA', 'JACK', 'CRD', 'REL', 'TECH'];
+  const candKeys = STATS.map(s => s.key).filter(k => (weights[k] || 0) > 0 || playKeys.includes(k));
   const addedMap = {};
   const costMap = {};
   let totalTP = 0;
   let curAcc = basePred.acc;
+  let curRaw = basePred.rawAcc;
+  let curEff = basePred.eff;
 
-  for (let step = 0; step < 400; step++) {
+  for (let step = 0; step < 850; step++) {
     if (curAcc >= d.targetAcc) break;
-    let bestK = null, bestEff = 0, bestCost = 0, bestNextAcc = curAcc;
+    const minE = Math.min(...playKeys.map(k => curEff[k] || 50));
+    const tiedMin = playKeys.filter(k => sim[k] < 100 && (curEff[k] || 50) <= minE + 0.6);
+    let bestK = null, bestEff = 0, bestCost = 0, bestNext = null;
     for (const k of candKeys) {
       if (sim[k] >= 100) continue;
       const cost = estimateTPCost(sim[k], k);
       sim[k]++;
-      const nextAcc = predictDan(d, isHighRoll, sim, periphOverride).acc;
+      const np = predictDan(d, isHighRoll, sim, periphOverride);
       sim[k]--;
-      const gain = nextAcc - curAcc;
-      const eff = gain / Math.max(1, cost);
-      if (gain > 1e-6 && eff > bestEff) {
-        bestEff = eff;
+      const gain = np.rawAcc - curRaw;
+      let effScore = gain / Math.max(1, cost);
+      // Tied minPlay bundle lookahead so simultaneous Lv.20 shortboards (e.g. ACC/SPD/JACK) raise in lockstep
+      if (tiedMin.length >= 2 && tiedMin.includes(k)) {
+        let bCost = 0;
+        for (const tk of tiedMin) bCost += estimateTPCost(sim[tk], tk);
+        for (const tk of tiedMin) sim[tk]++;
+        const bp = predictDan(d, isHighRoll, sim, periphOverride);
+        for (const tk of tiedMin) sim[tk]--;
+        const bEff = (bp.rawAcc - curRaw) / Math.max(1, bCost);
+        if (bEff > effScore) effScore = bEff;
+      }
+      if (effScore > bestEff + 1e-9) {
+        bestEff = effScore;
         bestK = k;
         bestCost = cost;
-        bestNextAcc = nextAcc;
+        bestNext = np;
       }
     }
     if (!bestK) break;
@@ -2282,7 +2303,9 @@ function computeCheapestDanPlan(d, isHighRoll = false, periphOverride = null) {
     totalTP += bestCost;
     addedMap[bestK] = (addedMap[bestK] || 0) + 1;
     costMap[bestK] = (costMap[bestK] || 0) + bestCost;
-    curAcc = bestNextAcc;
+    curAcc = bestNext.acc;
+    curRaw = bestNext.rawAcc;
+    curEff = bestNext.eff;
   }
 
   const steps = Object.keys(addedMap)
@@ -2343,7 +2366,7 @@ function getActiveTargetDans(dansList) {
 function getDanUpgradeRanking(dansList) {
   const targets = getActiveTargetDans(dansList);
   if (!targets.length) return [];
-  const baseAccs = targets.map(d => predictDan(d).acc);
+  const baseAccs = targets.map(d => predictDan(d).rawAcc);
   return STATS.map(s => {
     const lv = state.stats[s.key];
     if (lv >= 100) return { ...s, lv, cost: 999, accGain: 0, effScore: 0 };
@@ -2351,7 +2374,7 @@ function getDanUpgradeRanking(dansList) {
     const nextStats = { ...state.stats, [s.key]: lv + 1 };
     let totalGain = 0;
     targets.forEach((d, i) => {
-      totalGain += Math.max(0, predictDan(d, false, nextStats).acc - baseAccs[i]);
+      totalGain += Math.max(0, predictDan(d, false, nextStats).rawAcc - baseAccs[i]);
     });
     const ppMeta = { CRD:1.26, REL:1.26, TECH:1.25, STA:1.20, SPD:1.10, JACK:0.95, ACC:0.95, FOC:0.78, CON:0.72 }[s.key] || 1;
     const effScore = (totalGain / Math.max(1, cost)) * 1000 * ppMeta;
@@ -2359,15 +2382,20 @@ function getDanUpgradeRanking(dansList) {
   }).sort((a, b) => b.effScore - a.effScore);
 }
 
-// Sequential top-N greedy TP upgrades (allows repeating the same stat if it remains #1!)
+// Sequential top-N greedy TP upgrades (allows repeating the same stat if it remains #1, with tied-minPlay lookahead!)
 function getSequentialTPPlan(dansList, steps = 3) {
   const targets = getActiveTargetDans(dansList);
   if (!targets.length) return [];
   const ppMetaMap = { CRD:1.26, REL:1.26, TECH:1.25, STA:1.20, SPD:1.10, JACK:0.95, ACC:0.95, FOC:0.78, CON:0.72 };
+  const playKeys = ['ACC', 'SPD', 'STA', 'JACK', 'CRD', 'REL', 'TECH'];
   const sim = { ...state.stats };
   const picks = [];
   for (let step = 0; step < steps; step++) {
-    const baseAccs = targets.map(d => predictDan(d, false, sim).acc);
+    const basePreds = targets.map(d => predictDan(d, false, sim));
+    const baseAccs = basePreds.map(p => p.rawAcc);
+    const refEff = basePreds[0].eff;
+    const minE = Math.min(...playKeys.map(k => refEff[k] || 50));
+    const tiedMin = playKeys.filter(k => sim[k] < 100 && (refEff[k] || 50) <= minE + 0.6);
     let best = null;
     for (const s of STATS) {
       const lv = sim[s.key];
@@ -2376,10 +2404,20 @@ function getSequentialTPPlan(dansList, steps = 3) {
       sim[s.key] = lv + 1;
       let totalGain = 0;
       targets.forEach((d, i) => {
-        totalGain += Math.max(0, predictDan(d, false, sim).acc - baseAccs[i]);
+        totalGain += Math.max(0, predictDan(d, false, sim).rawAcc - baseAccs[i]);
       });
       sim[s.key] = lv;
-      const effScore = (totalGain / Math.max(1, cost)) * 1000 * (ppMetaMap[s.key] || 1);
+      let effScore = (totalGain / Math.max(1, cost)) * 1000 * (ppMetaMap[s.key] || 1);
+      if (tiedMin.length >= 2 && tiedMin.includes(s.key)) {
+        let bCost = 0;
+        for (const tk of tiedMin) bCost += estimateTPCost(sim[tk], tk);
+        for (const tk of tiedMin) sim[tk]++;
+        let bGain = 0;
+        targets.forEach((d, i) => { bGain += Math.max(0, predictDan(d, false, sim).rawAcc - baseAccs[i]); });
+        for (const tk of tiedMin) sim[tk]--;
+        const bEff = (bGain / Math.max(1, bCost)) * 1000 * (ppMetaMap[s.key] || 1);
+        if (bEff > effScore) effScore = bEff;
+      }
       if (!best || effScore > best.effScore) {
         best = { ...s, from: lv, to: lv + 1, cost, accGain: totalGain, effScore };
       }
@@ -2433,18 +2471,19 @@ function getBestGrowthTalentForDan(d, basePlan, maxSlots = 2) {
 function recommendTalentsForDan(d, maxSlots = 2) {
   const key = `${d.id || d.name}|${maxSlots}`;
   if (_danTalentCache.has(key)) return _danTalentCache.get(key);
-  const curAcc = predictDan(d, false).acc;
+  const curP = predictDan(d, false);
+  const curAcc = curP.acc;
   const cands = TALENTS.filter(t => t.id !== 'none' && t.id !== 'hunter').map(t => t.id);
-  const singleScores = cands.map(id => ({
-    id,
-    acc: withTalents([id], () => predictDan(d, false).acc)
-  })).sort((a, b) => b.acc - a.acc);
+  const singleScores = cands.map(id => {
+    const p = withTalents([id], () => predictDan(d, false));
+    return { id, acc: p.acc, rawAcc: p.rawAcc };
+  }).sort((a, b) => b.rawAcc - a.rawAcc);
   const topPool = singleScores.slice(0, 7).map(x => x.id);
   const combos = getCombos(topPool, Math.min(maxSlots, topPool.length));
   let best = null;
   for (const combo of combos) {
-    const acc = withTalents(combo, () => predictDan(d, false).acc);
-    if (!best || acc > best.acc) best = { ids: combo, acc };
+    const p = withTalents(combo, () => predictDan(d, false));
+    if (!best || p.rawAcc > best.rawAcc) best = { ids: combo, acc: p.acc, rawAcc: p.rawAcc };
   }
   const padIds = best ? [...best.ids, 'none', 'none'].slice(0, 3) : ['none', 'none', 'none'];
   const curPlan = computeCheapestDanPlan(d, false);
@@ -2679,8 +2718,8 @@ function renderStatsEditor() {
       (lowPrio ? `<br><span style="color:var(--muted);font-size:12px;">💡 目前對雙段位邊際效益最低：${lowPrio.key} ${lowPrio.zh} (Lv.${lowPrio.lv}，先緩點把 TP 集中給前三順位！)</span>` : '');
   }
 
-  // GP Upgrade priority advice (dynamically weighted by unpassed Dan MSD + peripheral cost efficiency)
-  const baseDanSum = activeDans.reduce((acc, d) => acc + predictDan(d).acc, 0);
+  // GP Upgrade priority advice (dynamically weighted by unpassed Dan MSD + peripheral cost efficiency, using unclamped rawAcc)
+  const baseDanSum = activeDans.reduce((acc, d) => acc + predictDan(d).rawAcc, 0);
   const upgradable = STATS
     .filter(s => state.periphs[s.key] < 4)
     .map(s => {
@@ -2688,7 +2727,7 @@ function renderStatsEditor() {
       const cost = PERIPH_COST[st + 1];
       const gain = PERIPH_BONUS[st + 1] - PERIPH_BONUS[st];
       const nextP = { ...state.periphs, [s.key]: st + 1 };
-      const danGain = activeDans.reduce((acc, d) => acc + predictDan(d, false, null, nextP).acc, 0) - baseDanSum;
+      const danGain = activeDans.reduce((acc, d) => acc + predictDan(d, false, null, nextP).rawAcc, 0) - baseDanSum;
       const prioBoost = { TECH:1.35, FOC:1.28, ACC:1.25, REL:1.30, STA:1.28, CRD:1.15, SPD:1.05, CON:1.00, JACK:0.85 }[s.key] || 1;
       const score = ((Math.max(0.05, danGain) * 12 + gain * 0.45) / cost) * prioBoost;
       return { ...s, st, cost, gain, danGain, score };
@@ -2899,23 +2938,36 @@ function renderDanAndHistory() {
     const titleHtml = isValidNumericBid(d.bid)
       ? `<a href="https://osu.ppy.sh/b/${d.bid}" target="_blank" style="font-weight:700;">${d.name}</a>`
       : `<strong>${d.name}</strong>`;
-    // Compute sequential top-3 most cost-effective +1 upgrades specifically for THIS Dan (allows repeating same stat!)
+    // Compute sequential top-3 most cost-effective +1 upgrades specifically for THIS Dan (unclamped rawAcc + tied-minPlay lookahead!)
     const danTopUp = [];
     {
       const simD = { ...state.stats };
-      const wKeys = Object.keys(pred.weights || {}).filter(k => pred.weights[k] > 0);
+      const playK = ['ACC', 'SPD', 'STA', 'JACK', 'CRD', 'REL', 'TECH'];
+      const wKeys = STATS.map(s => s.key).filter(k => (pred.weights?.[k] || 0) > 0 || playK.includes(k));
       for (let stp = 0; stp < 3; stp++) {
-        const curA = predictDan(d, false, simD).acc;
+        const curP = predictDan(d, false, simD);
+        const curR = curP.rawAcc;
+        const minE = Math.min(...playK.map(k => curP.eff[k] || 50));
+        const tiedM = playK.filter(k => simD[k] < 100 && (curP.eff[k] || 50) <= minE + 0.6);
         let bestU = null;
         for (const k of wKeys) {
           const lv = simD[k];
           if (lv >= 100) continue;
           const cost = estimateTPCost(lv, k);
           simD[k] = lv + 1;
-          const gain = predictDan(d, false, simD).acc - curA;
+          const gain = predictDan(d, false, simD).rawAcc - curR;
           simD[k] = lv;
-          const score = gain / Math.max(1, cost);
-          if (gain > 1e-6 && (!bestU || score > bestU.score)) {
+          let score = gain / Math.max(1, cost);
+          if (tiedM.length >= 2 && tiedM.includes(k)) {
+            let bCost = 0;
+            for (const tk of tiedM) bCost += estimateTPCost(simD[tk], tk);
+            for (const tk of tiedM) simD[tk]++;
+            const bGain = predictDan(d, false, simD).rawAcc - curR;
+            for (const tk of tiedM) simD[tk]--;
+            const bScore = bGain / Math.max(1, bCost);
+            if (bScore > score) score = bScore;
+          }
+          if (score > 1e-6 && (!bestU || score > bestU.score)) {
             bestU = { k, zh: STAT_MAP[k]?.zh || k, from: lv, to: lv + 1, cost, gain, score };
           }
         }
@@ -2947,7 +2999,7 @@ function renderDanAndHistory() {
         : '';
       const danSlotCount = parseInt(document.getElementById('trec-slots')?.value || '2', 10);
       const tRec = nearIds.has(d.id) ? recommendTalentsForDan(d, danSlotCount) : null;
-      const tRecLine = (tRec && tRec.gainAcc > 0.08)
+      const tRecLine = (tRec && (tRec.gainAcc > 0.08 || tRec.savedTP > 30))
         ? `<span style="color:#c4b5fd;">🧬 攻克此段位最強天賦（${danSlotCount}格）：${formatTalentComboHtml(tRec.bestIds)} → 預估 <b>${tRec.bestAcc.toFixed(2)}%</b>（+${tRec.gainAcc.toFixed(2)}%${tRec.canDirectPass ? '，✅ 可直接穩過！' : tRec.savedTP > 0 ? `，省約 ${tRec.savedTP} TP` : ''}） <button class="btn sm sec" data-applytalents="${tRec.padIds.join(',')}" style="padding:1px 7px;font-size:11px;">⚡ 預覽</button></span>`
         : '';
       const gSaver = nearIds.has(d.id) ? getBestGrowthTalentForDan(d, steadyPlan, danSlotCount) : null;
