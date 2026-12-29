@@ -538,7 +538,8 @@
           <label style="color:var(--muted);">通關≥:</label>
           <input type="number" id="tower-plan-acc" value="98" step="0.5" min="80" max="99.9" style="width:64px;padding:4px 7px;" />
           <label style="color:var(--muted);">投入TP:</label>
-          <input type="number" id="tower-plan-budget" value="150" min="0" max="3000" step="10" style="width:74px;padding:4px 7px;" />
+          <input type="number" id="tower-plan-budget" value="" placeholder="自動=明日日收" min="0" max="3000" step="10" style="width:88px;padding:4px 7px;" />
+          <span id="tower-daily-hint" style="font-size:11.5px;color:var(--muted);"></span>
         </div>
         <div id="tower-plan-box"></div>
       </div>
@@ -6235,7 +6236,16 @@ function renderTowerPlanner() {
   const floorNum = Math.max(1, Math.min(160, parseInt(document.getElementById('tower-plan-floor')?.value, 10) || 105));
   const targetVal = Math.max(10, parseFloat(document.getElementById('tower-plan-val')?.value) || (58.41 + (floorNum - 100) * 0.67));
   const targetAcc = Math.max(80, Math.min(99.9, parseFloat(document.getElementById('tower-plan-acc')?.value) || 98.0));
-  const budget = Math.max(0, Math.min(3000, parseInt(document.getElementById('tower-plan-budget')?.value, 10) || 0));
+  const dailyInfo = getDailyTPIncome();
+  const budgetEl = document.getElementById('tower-plan-budget');
+  const hintEl = document.getElementById('tower-daily-hint');
+  if (budgetEl && !budgetEl.dataset.userEdited) {
+    budgetEl.value = dailyInfo.total + (Number(state.tp) || 0);
+  }
+  if (hintEl) {
+    hintEl.textContent = `(日收 ${dailyInfo.total} = 上限${dailyInfo.cap}+簽到50+Wordle30${state.tp > 0 ? `；含現有 ${state.tp}` : ''})`;
+  }
+  const budget = Math.max(0, Math.min(3000, parseInt(budgetEl?.value, 10) || 0));
   const floorCtx = { floor: floorNum, targetVal, targetAcc, forceV2: true };
 
   const curRows = evalTowerArchetypes(floorCtx);
@@ -6376,7 +6386,10 @@ document.getElementById('tower-plan-floor')?.addEventListener('input', e => {
   renderTowerPlanner();
 });
 ['tower-plan-val', 'tower-plan-acc', 'tower-plan-budget'].forEach(id => {
-  document.getElementById(id)?.addEventListener('input', () => renderTowerPlanner());
+  document.getElementById(id)?.addEventListener('input', e => {
+    if (id === 'tower-plan-budget') e.target.dataset.userEdited = e.target.value !== '' ? '1' : '';
+    renderTowerPlanner();
+  });
 });
 
 // Boot
