@@ -144,6 +144,14 @@ async function ensureSchema(db) {
       alias TEXT PRIMARY KEY,
       target_id TEXT NOT NULL,
       updated_at INTEGER NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS pending_identities (
+      raw_id TEXT NOT NULL,
+      msg_hash TEXT NOT NULL,
+      raw_text TEXT NOT NULL,
+      msg_time INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (raw_id, msg_hash)
     )`)
   ]);
   // Safe upgrade for existing ingest_queue tables created before msg_time existed
@@ -152,6 +160,9 @@ async function ensureSchema(db) {
   } catch (_) {}
   try {
     await db.prepare('CREATE INDEX IF NOT EXISTS idx_ingest_player_time ON ingest_queue(player_id, msg_time, seq)').run();
+  } catch (_) {}
+  try {
+    await db.prepare('CREATE INDEX IF NOT EXISTS idx_pending_raw_time ON pending_identities(raw_id, msg_time)').run();
   } catch (_) {}
   _schemaReady = true;
 }
@@ -226,32 +237,295 @@ async function resolveAlias(db, rawId, aliasMap = null) {
   return cur;
 }
 
+const STAT_KEYS = ['ACC', 'SPD', 'STA', 'JACK', 'CRD', 'REL', 'TECH', 'CON', 'FOC'];
+const STAT_PARSE_REGEXES = [
+  ['ACC', /Accuracy[^\n]*?Lv\.(\d+)/i],
+  ['SPD', /(?:^|[\n\s👉])Speed（高速）[^\n]*?Lv\.(\d+)/i],
+  ['STA', /Stamina[^\n]*?Lv\.(\d+)/i],
+  ['JACK', /Jack Speed[^\n]*?Lv\.(\d+)/i],
+  ['CRD', /Coordination[^\n]*?Lv\.(\d+)/i],
+  ['REL', /Release[^\n]*?Lv\.(\d+)/i],
+  ['TECH', /Technical[^\n]*?Lv\.(\d+)/i],
+  ['CON', /Consistency[^\n]*?Lv\.(\d+)/i],
+  ['FOC', /Concentration[^\n]*?Lv\.(\d+)/i]
+];
+
+function extractIdentityFingerprint(rows) {
+  // rows sorted chronologically ascending by msg_time
+  const fp = {
+    stats: {},
+    statCount: 0,
+    totalPP: null,
+    rankedCount: null,
+    achDone: null,
+    danTitle: null,
+    msgCount: rows.length,
+    newestTime: 0,
+    oldestTime: 0
+  };
+  for (const r of rows) {
+    const txt = String(r.raw_text || r.text || '');
+    const mt = Number(r.msg_time || r.msgTime || 0);
+    if (mt > fp.newestTime) fp.newestTime = mt;
+    if (mt > 0 && (!fp.oldestTime || mt < fp.oldestTime)) fp.oldestTime = mt;
+
+    const s = sniffSummaryStats(txt);
+    if (s.totalPP != null) fp.totalPP = s.totalPP;
+    if (s.rankedCount != null) fp.rankedCount = s.rankedCount;
+    if (s.achDone != null) fp.achDone = s.achDone;
+
+    const dm = txt.match(/\[([^\]\/\n]{1,12}\/[^\]\/\n]{1,12})\]/);
+    if (dm) fp.danTitle = dm[1].trim();
+
+    let hits = 0;
+    const tmp = {};
+    for (const [k, rx] of STAT_PARSE_REGEXES) {
+      const m = txt.match(rx);
+      if (m) {
+        tmp[k] = parseInt(m[1], 10);
+        hits++;
+      }
+    }
+    if (hits >= 5) {
+      Object.assign(fp.stats, tmp);
+      fp.statCount = Object.keys(fp.stats).length;
+    }
+  }
+  return fp;
+}
+
+function parsePlayerStatsSummary(row) {
+  let st = null;
+  try { st = JSON.parse(row.state_json || '{}'); } catch (_) { st = null; }
+  const stats = (st && st.stats && typeof st.stats === 'object') ? st.stats : null;
+  const hasRealStats = !!(stats && STAT_KEYS.every(k => Number(stats[k]) > 0) && (st.statsAnchored === true || STAT_KEYS.some(k => Number(stats[k]) !== 30)));
+  return {
+    id: row.id,
+    totalPP: Number(row.total_pp ?? st?.totalPP ?? 0) || 0,
+    rankedCount: Number(row.ranked_count ?? st?.rankedCount ?? 0) || 0,
+    achDone: Number(row.ach_done ?? st?.achDone ?? 0) || 0,
+    updatedAt: Number(row.updated_at || 0),
+    stats: hasRealStats ? stats : null,
+    danTitle: st?.danTitle || null
+  };
+}
+
+function matchExistingPlayer(fp, existingList) {
+  // Returns { match: ep|null, ambiguous: boolean, reason: string }
+  let best = null;
+  let runnerUpScore = 0;
+  let ambiguous = false;
+
+  for (const ep of existingList) {
+    let score = 0;
+    let reason = '';
+    let contradicted = false;
+
+    // 1. 9-axis biometric stats comparison (strongest signal!)
+    if (fp.statCount >= 7 && ep.stats) {
+      let regressed = 0, close = 0, sumDiff = 0, compared = 0;
+      for (const k of STAT_KEYS) {
+        if (fp.stats[k] == null || ep.stats[k] == null) continue;
+        compared++;
+        const a = Number(fp.stats[k]), b = Number(ep.stats[k]);
+        const hi = Math.max(a, b), lo = Math.min(a, b);
+        const diff = hi - lo;
+        sumDiff += diff;
+        if (diff <= 12) close++;
+        // Check monotonicity direction based on timestamp if available (older <= newer)
+        if (fp.newestTime > 0 && ep.updatedAt > 0) {
+          const fpIsNewer = fp.newestTime >= ep.updatedAt - 60000;
+          if (fpIsNewer ? (a < b - 1) : (b < a - 1)) regressed++;
+        }
+      }
+      if (compared >= 7) {
+        if (regressed === 0 && close >= 6 && sumDiff <= 48) {
+          score += 120 - sumDiff;
+          reason = `stats(${close}/9,diff=${sumDiff})`;
+        } else if (sumDiff > 70 || regressed >= 3) {
+          contradicted = true;
+        }
+      }
+    }
+
+    // 2. Summary triple (totalPP + rankedCount + achDone)
+    if (!contradicted && fp.totalPP != null && ep.totalPP >= 500) {
+      const ppDiff = Math.abs(fp.totalPP - ep.totalPP);
+      if (ppDiff <= 0.05) {
+        score += 100;
+        reason = reason ? `${reason}+exactPP` : 'exactPP';
+      } else if (fp.rankedCount != null && ep.rankedCount >= 5 && fp.achDone != null && ep.achDone >= 3) {
+        const rkDiff = Math.abs(fp.rankedCount - ep.rankedCount);
+        const achDiff = Math.abs(fp.achDone - ep.achDone);
+        if (rkDiff <= 25 && achDiff <= 5 && ppDiff <= 1500) {
+          score += 95 - Math.min(30, rkDiff) - Math.min(20, achDiff * 3) - Math.min(25, ppDiff / 60);
+          reason = reason ? `${reason}+summary` : `summary(ppΔ=${Math.round(ppDiff)},rkΔ=${rkDiff},achΔ=${achDiff})`;
+        } else if (rkDiff > 50 || achDiff > 12 || ppDiff > 3000) {
+          if (score < 70) contradicted = true;
+        }
+      } else if (ppDiff <= 1200 && fp.statCount < 7) {
+        ambiguous = true;
+      }
+    }
+
+    if (!contradicted && score >= 65) {
+      if (!best || score > best.score) {
+        if (best) runnerUpScore = Math.max(runnerUpScore, best.score);
+        best = { ep, score, reason };
+      } else {
+        runnerUpScore = Math.max(runnerUpScore, score);
+      }
+    }
+  }
+
+  if (best && (best.score - runnerUpScore >= 12 || runnerUpScore < 65)) {
+    return { match: best.ep, ambiguous: false, reason: best.reason };
+  }
+  if (best) return { match: null, ambiguous: true, reason: 'tie' };
+  return { match: null, ambiguous, reason: 'none' };
+}
+
+function isConfirmedDistinctNewPlayer(fp, matchRes) {
+  if (matchRes.match || matchRes.ambiguous) return false;
+  // Require real biometric/profile evidence before creating a brand-new player row!
+  if (fp.statCount >= 7) return true;
+  if (fp.totalPP != null && fp.totalPP > 0 && (fp.rankedCount != null || fp.achDone != null)) return true;
+  if (fp.msgCount >= 3 && fp.totalPP != null && fp.totalPP > 0) return true;
+  return false;
+}
+
+function mergeStateObjects(olderState, newerState) {
+  const a = (olderState && typeof olderState === 'object') ? olderState : {};
+  const b = (newerState && typeof newerState === 'object') ? newerState : {};
+  const aHasStats = !!(a.stats && Object.keys(a.stats).length >= 9);
+  const bHasStats = !!(b.stats && Object.keys(b.stats).length >= 9);
+  const base = bHasStats ? { ...a, ...b } : (aHasStats ? { ...b, ...a } : { ...a, ...b });
+
+  base.totalPP = Math.max(Number(a.totalPP || 0), Number(b.totalPP || 0));
+  base.rankedCount = Math.max(Number(a.rankedCount || 0), Number(b.rankedCount || 0));
+  base.achDone = Math.max(Number(a.achDone || 0), Number(b.achDone || 0));
+  base.localUpdatedAt = Math.max(Number(a.localUpdatedAt || 0), Number(b.localUpdatedAt || 0));
+
+  // Union unlockedAchs
+  const achSet = new Set([...(Array.isArray(a.unlockedAchs) ? a.unlockedAchs : []), ...(Array.isArray(b.unlockedAchs) ? b.unlockedAchs : [])]);
+  if (achSet.size) base.unlockedAchs = [...achSet];
+
+  // Merge history (dedupe by msgTime+bid+mod+pp or bid+mod+acc+pp)
+  const histA = Array.isArray(a.history) ? a.history : [];
+  const histB = Array.isArray(b.history) ? b.history : [];
+  if (histA.length || histB.length) {
+    const hMap = new Map();
+    for (const h of [...histA, ...histB]) {
+      const key = `${h.msgTime || 0}|${h.bid || ''}|${h.mod || ''}|${h.pp || 0}|${h.acc || 0}`;
+      if (!hMap.has(key)) hMap.set(key, h);
+    }
+    base.history = [...hMap.values()].slice(-400);
+  }
+
+  // Merge panelSnapshots
+  const snapA = Array.isArray(a.panelSnapshots) ? a.panelSnapshots : [];
+  const snapB = Array.isArray(b.panelSnapshots) ? b.panelSnapshots : [];
+  if (snapA.length || snapB.length) {
+    const sMap = new Map();
+    for (const s of [...snapA, ...snapB]) {
+      const key = `${s.kind || ''}|${Math.round((Number(s.time) || 0) / 5000)}`;
+      sMap.set(key, s);
+    }
+    base.panelSnapshots = [...sMap.values()].sort((x, y) => (x.time || 0) - (y.time || 0)).slice(-60);
+  }
+
+  // Merge maps (keep highest PB per bid|mod)
+  const mapsA = Array.isArray(a.maps) ? a.maps : [];
+  const mapsB = Array.isArray(b.maps) ? b.maps : [];
+  if (mapsA.length || mapsB.length) {
+    const mMap = new Map();
+    for (const m of [...mapsA, ...mapsB]) {
+      const key = `${m.bid || ''}|${String(m.mod || 'V2').toUpperCase()}`;
+      const prev = mMap.get(key);
+      if (!prev) {
+        mMap.set(key, { ...m });
+      } else {
+        const bestPP = Math.max(Number(prev.pbPP || 0), Number(m.pbPP || 0));
+        const bestAcc = Math.max(Number(prev.pbAcc || 0), Number(m.pbAcc || 0));
+        mMap.set(key, { ...prev, ...m, pbPP: bestPP > 0 ? bestPP : (prev.pbPP ?? m.pbPP), pbAcc: bestAcc > 0 ? bestAcc : (prev.pbAcc ?? m.pbAcc) });
+      }
+    }
+    base.maps = [...mMap.values()];
+  }
+
+  // Merge dans (keep passed=true and highest bestAcc)
+  const dansA = Array.isArray(a.dans) ? a.dans : [];
+  const dansB = Array.isArray(b.dans) ? b.dans : [];
+  if (dansA.length || dansB.length) {
+    const dMap = new Map();
+    for (const d of [...dansA, ...dansB]) {
+      const prev = dMap.get(d.id);
+      if (!prev) dMap.set(d.id, { ...d });
+      else dMap.set(d.id, { ...prev, ...d, passed: !!(prev.passed || d.passed), bestAcc: Math.max(Number(prev.bestAcc || 0), Number(d.bestAcc || 0)) });
+    }
+    base.dans = [...dMap.values()];
+  }
+
+  return base;
+}
+
 async function mergePlayerAlias(db, rawAlias, rawTarget, now) {
   const fromId = normalizePlayerId(rawAlias);
   const toId = normalizePlayerId(rawTarget);
   if (!fromId || !toId || fromId.toLowerCase() === toId.toLowerCase()) return false;
-  // Record alias mapping (both exact and lowercase) and repoint any chained aliases
+  // Record alias mapping, repoint chained aliases, and clear any reverse/self alias on toId
   await db.batch([
     db.prepare('INSERT INTO player_aliases (alias, target_id, updated_at) VALUES (?, ?, ?) ON CONFLICT(alias) DO UPDATE SET target_id = excluded.target_id, updated_at = excluded.updated_at')
       .bind(fromId, toId, now),
     db.prepare('UPDATE player_aliases SET target_id = ?, updated_at = ? WHERE lower(target_id) = lower(?)')
-      .bind(toId, now, fromId)
+      .bind(toId, now, fromId),
+    db.prepare('DELETE FROM player_aliases WHERE lower(alias) = lower(?)').bind(toId)
   ]);
+
   // Find ALL case-variant stray player rows matching fromId (case-insensitive)
   const strays = await db.prepare(
-    'SELECT id, total_pp, ranked_count, ach_done, updated_at FROM players WHERE lower(id) = lower(?) AND id != ?'
+    'SELECT id, state_json, total_pp, ranked_count, ach_done, updated_at FROM players WHERE lower(id) = lower(?) AND id != ?'
   ).bind(fromId, toId).all();
   const rows = strays?.results || [];
   if (!rows.length) return false;
 
+  let targetRow = await db.prepare(
+    'SELECT id, state_json, total_pp, ranked_count, ach_done, updated_at FROM players WHERE id = ?'
+  ).bind(toId).first();
+
   for (const stray of rows) {
+    let strayState = {}, targetState = {};
+    try { strayState = JSON.parse(stray.state_json || '{}'); } catch (_) {}
+    try { targetState = JSON.parse(targetRow?.state_json || '{}'); } catch (_) {}
+
+    const strayUpd = Number(stray.updated_at || 0);
+    const targetUpd = Number(targetRow?.updated_at || 0);
+    const mergedState = targetRow
+      ? (targetUpd >= strayUpd ? mergeStateObjects(strayState, targetState) : mergeStateObjects(targetState, strayState))
+      : strayState;
+    const mergedJson = JSON.stringify(mergedState);
+    const finalPP = Math.max(Number(targetRow?.total_pp || 0), Number(stray.total_pp || 0), Number(mergedState.totalPP || 0));
+    const finalRk = Math.max(Number(targetRow?.ranked_count || 0), Number(stray.ranked_count || 0), Number(mergedState.rankedCount || 0));
+    const finalAch = Math.max(Number(targetRow?.ach_done || 0), Number(stray.ach_done || 0), Number(mergedState.achDone || 0));
+    const finalUpd = Math.max(targetUpd, strayUpd, now);
+
     await db.batch([
-      db.prepare('INSERT OR IGNORE INTO players (id, display_name, pin_hash, pin_salt, state_json, total_pp, ranked_count, ach_done, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .bind(toId, toId, 'OPEN', 'OPEN', '{}', Number(stray.total_pp || 0), Number(stray.ranked_count || 0), Number(stray.ach_done || 0), Number(stray.updated_at || now)),
+      db.prepare(`
+        INSERT INTO players (id, display_name, pin_hash, pin_salt, state_json, total_pp, ranked_count, ach_done, updated_at)
+        VALUES (?, ?, 'OPEN', 'OPEN', ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          display_name = excluded.display_name,
+          state_json = excluded.state_json,
+          total_pp = excluded.total_pp,
+          ranked_count = excluded.ranked_count,
+          ach_done = excluded.ach_done,
+          updated_at = excluded.updated_at
+      `).bind(toId, toId, mergedJson, finalPP, finalRk, finalAch, finalUpd),
       db.prepare('UPDATE OR IGNORE ingest_queue SET player_id = ? WHERE player_id = ?').bind(toId, stray.id),
       db.prepare('DELETE FROM ingest_queue WHERE player_id = ?').bind(stray.id),
       db.prepare('DELETE FROM players WHERE id = ?').bind(stray.id)
     ]);
+    targetRow = { id: toId, state_json: mergedJson, total_pp: finalPP, ranked_count: finalRk, ach_done: finalAch, updated_at: finalUpd };
   }
   return true;
 }
@@ -336,8 +610,8 @@ function sanitizeSharedMaps(maps) {
 async function handleSavePlayer(request, env, rawId) {
   const errResp = requireDB(env);
   if (errResp) return errResp;
-  const id = normalizePlayerId(rawId);
-  if (!id) return jsonResp({ ok: false, error: '無效的玩家 ID（限 1–32 字）' }, 400);
+  const reqId = normalizePlayerId(rawId);
+  if (!reqId) return jsonResp({ ok: false, error: '無效的玩家 ID（限 1–32 字）' }, 400);
 
   let body;
   try { body = await request.json(); } catch (_) { return jsonResp({ ok: false, error: 'JSON 格式錯誤' }, 400); }
@@ -351,7 +625,6 @@ async function handleSavePlayer(request, env, rawId) {
     return jsonResp({ ok: false, error: '資料量超過上限（1.5 MB）' }, 413);
   }
 
-  const displayName = String(body?.displayName || id).trim().slice(0, 32) || id;
   const now = Date.now();
   const totalPP = Number(st.totalPP || 0) || 0;
   const rankedCount = Number(st.rankedCount || 0) || 0;
@@ -359,6 +632,8 @@ async function handleSavePlayer(request, env, rawId) {
 
   try {
     await ensureSchema(env.DB);
+    const id = await resolveAlias(env.DB, reqId);
+    const displayName = (id !== reqId ? id : String(body?.displayName || id).trim().slice(0, 32)) || id;
     const existing = await env.DB.prepare('SELECT id FROM players WHERE id = ?').bind(id).first();
     const created = !existing;
     await env.DB.prepare(`
@@ -530,7 +805,7 @@ async function handleIngestChannel(request, env) {
 
   const items = rawItems.slice(0, 50);
   const now = Date.now();
-  let queued = 0, duplicates = 0, skipped = 0, mergedCount = 0;
+  let queued = 0, duplicates = 0, skipped = 0, mergedCount = 0, pendingHeld = 0, autoRenamed = 0;
   const playersTouched = new Set();
 
   try {
@@ -548,17 +823,24 @@ async function handleIngestChannel(request, env) {
       }
     }
 
-    // Load alias table into memory for fast resolution across the whole batch
-    const alRows = await env.DB.prepare('SELECT alias, target_id FROM player_aliases').all();
+    // Load alias table AND existing players into memory for fast resolution + biometric rename detection
+    const [alRows, pRows] = await Promise.all([
+      env.DB.prepare('SELECT alias, target_id FROM player_aliases').all(),
+      env.DB.prepare('SELECT id, state_json, total_pp, ranked_count, ach_done, updated_at FROM players').all()
+    ]);
     const aliasMap = new Map();
     for (const r of (alRows.results || [])) {
       aliasMap.set(r.alias, r.target_id);
       aliasMap.set(String(r.alias).toLowerCase(), r.target_id);
     }
+    const existingList = (pRows.results || []).map(parsePlayerStatsSummary);
+    const existingByLower = new Map();
+    for (const ep of existingList) existingByLower.set(ep.id.toLowerCase(), ep);
 
-    // Pre-parse & hash all valid items in memory first (zero DB round-trips yet)
-    const prepared = [];
-    const uniquePlayers = new Map(); // pid -> newest msgTime
+    // Pre-parse & split into known players vs unrecognized IDs (staged in pending_identities first!)
+    const knownPrepared = [];
+    const pendingPrepared = [];
+    const pendingRawIds = new Set();
     for (const it of items) {
       const text = String(it?.text || '').trim();
       if (text.length < 15 || text.length > 24000 || !MTK_SIG_RE.test(text)) {
@@ -575,32 +857,109 @@ async function handleIngestChannel(request, env) {
       const isPanelMsg = MTK_PANEL_RE.test(text);
       const dedupeKey = (!isPanelMsg && it?.msgId) ? `id:${String(it.msgId).slice(0, 64)}` : `txt:${text}`;
       const msgHash = await sha256Hex(dedupeKey);
-      prepared.push({ pid, msgHash, text, msgTime });
-      if (!uniquePlayers.has(pid) || msgTime > uniquePlayers.get(pid)) uniquePlayers.set(pid, msgTime);
+
+      const knownEp = existingByLower.get(pid.toLowerCase());
+      if (knownEp) {
+        knownPrepared.push({ pid: knownEp.id, msgHash, text, msgTime });
+      } else {
+        pendingPrepared.push({ rawId: pid, msgHash, text, msgTime });
+        pendingRawIds.add(pid);
+      }
     }
 
-    if (prepared.length) {
-      // 1 single D1 batch: ensure all player rows exist + insert all queue items!
-      const playerStmts = [...uniquePlayers.entries()].map(([pid, mt]) =>
+    // 2. Stage unrecognized IDs in pending_identities FIRST (never blindly create new player rows!)
+    if (pendingPrepared.length) {
+      const pStmts = pendingPrepared.map(p =>
         env.DB.prepare(
-          'INSERT OR IGNORE INTO players (id, display_name, pin_hash, pin_salt, state_json, total_pp, ranked_count, ach_done, updated_at) VALUES (?, ?, ?, ?, ?, 0, 0, 0, ?)'
-        ).bind(pid, pid, 'UNCLAIMED', AUTO_UNCLAIMED_SALT, '{}', mt)
+          'INSERT OR IGNORE INTO pending_identities (raw_id, msg_hash, raw_text, msg_time, created_at) VALUES (?, ?, ?, ?, ?)'
+        ).bind(p.rawId, p.msgHash, p.text, p.msgTime, now)
       );
-      const queueStmts = prepared.map(p =>
+      await env.DB.batch(pStmts);
+
+      for (const rawId of pendingRawIds) {
+        const bufRes = await env.DB.prepare(
+          'SELECT raw_id, msg_hash, raw_text, msg_time, created_at FROM pending_identities WHERE lower(raw_id) = lower(?) ORDER BY CASE WHEN msg_time > 0 THEN msg_time ELSE created_at END ASC LIMIT 120'
+        ).bind(rawId).all();
+        const bufRows = bufRes.results || [];
+        if (!bufRows.length) continue;
+
+        const fp = extractIdentityFingerprint(bufRows);
+        const mRes = matchExistingPlayer(fp, existingList);
+
+        if (mRes.match) {
+          // Confirmed SAME person! Overwrite / migrate so the LATEST ID always wins!
+          const matchedEp = mRes.match;
+          const rawIsNewer = fp.newestTime >= (matchedEp.updatedAt || 0) - 60000;
+          const canonicalId = rawIsNewer ? rawId : matchedEp.id;
+
+          if (rawIsNewer && rawId.toLowerCase() !== matchedEp.id.toLowerCase()) {
+            await mergePlayerAlias(env.DB, matchedEp.id, rawId, now);
+            autoRenamed++;
+            mergedCount++;
+            // Refresh in-memory roster entry so subsequent items in this batch see the renamed ID
+            existingByLower.delete(matchedEp.id.toLowerCase());
+            matchedEp.id = rawId;
+            matchedEp.updatedAt = Math.max(matchedEp.updatedAt, fp.newestTime);
+            existingByLower.set(rawId.toLowerCase(), matchedEp);
+          } else if (!rawIsNewer && rawId.toLowerCase() !== matchedEp.id.toLowerCase()) {
+            // Historical scroll-up encountered an older nickname -> alias it to the newer canonical ID
+            await env.DB.batch([
+              env.DB.prepare('INSERT INTO player_aliases (alias, target_id, updated_at) VALUES (?, ?, ?) ON CONFLICT(alias) DO UPDATE SET target_id = excluded.target_id, updated_at = excluded.updated_at')
+                .bind(rawId, matchedEp.id, now),
+              env.DB.prepare('UPDATE player_aliases SET target_id = ?, updated_at = ? WHERE lower(target_id) = lower(?)')
+                .bind(matchedEp.id, now, rawId)
+            ]);
+          }
+
+          for (const br of bufRows) {
+            knownPrepared.push({ pid: canonicalId, msgHash: br.msg_hash, text: br.raw_text, msgTime: Number(br.msg_time || now) });
+          }
+          await env.DB.prepare('DELETE FROM pending_identities WHERE lower(raw_id) = lower(?)').bind(rawId).run();
+          playersTouched.add(canonicalId);
+        } else if (isConfirmedDistinctNewPlayer(fp, mRes)) {
+          // Confirmed DIFFERENT person with sufficient biometric/profile proof -> promote to players!
+          await env.DB.prepare(
+            'INSERT OR IGNORE INTO players (id, display_name, pin_hash, pin_salt, state_json, total_pp, ranked_count, ach_done, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          ).bind(rawId, rawId, 'UNCLAIMED', AUTO_UNCLAIMED_SALT, '{}', fp.totalPP || 0, fp.rankedCount || 0, fp.achDone || 0, fp.newestTime || now).run();
+          const newEp = {
+            id: rawId,
+            totalPP: fp.totalPP || 0,
+            rankedCount: fp.rankedCount || 0,
+            achDone: fp.achDone || 0,
+            updatedAt: fp.newestTime || now,
+            stats: fp.statCount >= 7 ? fp.stats : null,
+            danTitle: fp.danTitle
+          };
+          existingList.push(newEp);
+          existingByLower.set(rawId.toLowerCase(), newEp);
+          for (const br of bufRows) {
+            knownPrepared.push({ pid: rawId, msgHash: br.msg_hash, text: br.raw_text, msgTime: Number(br.msg_time || now) });
+          }
+          await env.DB.prepare('DELETE FROM pending_identities WHERE lower(raw_id) = lower(?)').bind(rawId).run();
+          playersTouched.add(rawId);
+        } else {
+          // Insufficient or ambiguous evidence -> stay buffered in pending_identities without creating a player row!
+          pendingHeld++;
+        }
+      }
+    }
+
+    // 3. Enqueue all resolved messages into ingest_queue & update summaries
+    if (knownPrepared.length) {
+      const queueStmts = knownPrepared.map(p =>
         env.DB.prepare(
           'INSERT OR IGNORE INTO ingest_queue (player_id, msg_hash, raw_text, msg_time, created_at) VALUES (?, ?, ?, ?, ?)'
         ).bind(p.pid, p.msgHash, p.text, p.msgTime, now)
       );
-      const results = await env.DB.batch([...playerStmts, ...queueStmts]);
-      const qResults = results.slice(playerStmts.length);
+      const qResults = await env.DB.batch(queueStmts);
 
       // Collect newest summary stats per touched player
       const summaryByPlayer = new Map();
-      for (let i = 0; i < prepared.length; i++) {
+      for (let i = 0; i < knownPrepared.length; i++) {
         const chg = qResults[i]?.meta?.changes || 0;
         if (chg > 0) {
           queued++;
-          const p = prepared[i];
+          const p = knownPrepared[i];
           playersTouched.add(p.pid);
           const sniff = sniffSummaryStats(p.text);
           if (sniff.totalPP != null || sniff.rankedCount != null || sniff.achDone != null) {
@@ -658,10 +1017,39 @@ async function handleIngestChannel(request, env) {
       duplicates,
       skipped,
       mergedCount,
+      autoRenamed,
+      pendingHeld,
       playersTouched: [...playersTouched]
     });
   } catch (err) {
     return jsonResp({ ok: false, error: err?.message || 'Channel ingest failed' }, 500);
+  }
+}
+
+async function handleAdminMergePlayers(request, env) {
+  const errResp = requireDB(env);
+  if (errResp) return errResp;
+  const expectedKey = String(env.ADMIN_INGEST_KEY || '').trim();
+  if (!expectedKey) return jsonResp({ ok: false, error: '尚未設定 ADMIN_INGEST_KEY' }, 503);
+  let body;
+  try { body = await request.json(); } catch (_) { return jsonResp({ ok: false, error: 'JSON 格式錯誤' }, 400); }
+  const givenKey = String(request.headers.get('X-Admin-Key') || body?.adminKey || '').trim();
+  if (!givenKey || !safeEqual(givenKey, expectedKey)) {
+    return jsonResp({ ok: false, error: 'ADMIN_INGEST_KEY 驗證失敗' }, 403);
+  }
+  const merges = Array.isArray(body?.merges) ? body.merges.slice(0, 50) : [];
+  if (!merges.length) return jsonResp({ ok: false, error: '缺少 merges 清單' }, 400);
+  const now = Date.now();
+  let merged = 0;
+  try {
+    await ensureSchema(env.DB);
+    for (const m of merges) {
+      if (!m?.from || !m?.to) continue;
+      if (await mergePlayerAlias(env.DB, m.from, m.to, now)) merged++;
+    }
+    return jsonResp({ ok: true, merged });
+  } catch (err) {
+    return jsonResp({ ok: false, error: err?.message || 'Merge failed' }, 500);
   }
 }
 
@@ -789,18 +1177,13 @@ async function handleImportAll(request, env) {
     }
 
     if (Array.isArray(body.aliases) && body.aliases.length) {
-      const stmts = [];
       for (const a of body.aliases.slice(0, 500)) {
         const al = normalizePlayerId(a?.alias);
         const tgt = normalizePlayerId(a?.targetId);
         if (!al || !tgt || al.toLowerCase() === tgt.toLowerCase()) continue;
-        stmts.push(
-          env.DB.prepare('INSERT INTO player_aliases (alias, target_id, updated_at) VALUES (?, ?, ?) ON CONFLICT(alias) DO UPDATE SET target_id = excluded.target_id, updated_at = excluded.updated_at')
-            .bind(al, tgt, Number(a.updatedAt || now) || now)
-        );
+        await mergePlayerAlias(env.DB, al, tgt, Number(a.updatedAt || now) || now);
         aCount++;
       }
-      if (stmts.length) await runChunked(stmts);
     }
 
     if (Array.isArray(body.sharedMaps) && body.sharedMaps.length) {
@@ -1145,6 +1528,7 @@ export default {
       if (pathname === '/api/import-all' && request.method === 'POST') return handleImportAll(request, env);
       if (pathname === '/api/ingest' && request.method === 'POST') return handleIngest(request, env);
       if (pathname === '/api/ingest-channel' && request.method === 'POST') return handleIngestChannel(request, env);
+      if (pathname === '/api/admin/merge-players' && request.method === 'POST') return handleAdminMergePlayers(request, env);
 
       const pinMatch = pathname.match(/^\/api\/player\/([^/]+)\/pin$/);
       if (pinMatch && request.method === 'POST') return handleChangePin(request, env, pinMatch[1]);

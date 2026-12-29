@@ -1128,7 +1128,7 @@ function getDefaultState() {
 }
 
 const STORAGE_KEY = 'maniatoolkit_dashboard_pages_v1';
-const MODEL_VER = 21;
+const MODEL_VER = 22;
 let state = loadState();
 function isStatsAnchored(st = state) {
   if (!st || !st.stats) return false;
@@ -1741,9 +1741,8 @@ function rawPredictA320(mapObj, opts = {}) {
   const eff = getEffectiveStats({ isV2, isDT, isHR, lenSec, lnPct, isTech: core.includes('TECH') }).withTalent;
 
   const cAvg = (eff[core[0]] + eff[core[1]]) / 2.0;
-  const lnRelW = (lnPct >= 25 && !core.includes('REL')) ? 0.08 : 0.0;
-  // 5-player 100-play calibrated weights (spanning balanced, non-Hexagon, and extreme 100/100/0-20 builds):
-  // Non-core gameplay axes (SPD/JACK/CRD/REL) retain 4% base weight; dynamic STA by length (6/11/16%), TECH 12%, ACC 8%, FOC 4%, CON 4%
+  // V22 227-play multi-player calibrated weights (spanning balanced, non-Hexagon, and asymmetric 100/100/20-61 builds):
+  // High-LN charts (>=30% LN) preserve intrinsic CRD/REL dominance even when display core lists JACK/TECH!
   const staW = lenSec <= 120 ? 0.06 : (lenSec >= 360 ? 0.16 : 0.11);
   const wMap = { ACC: 0.08, TECH: 0.12, STA: staW, FOC: 0.04, CON: 0.04, SPD: 0, JACK: 0, CRD: 0, REL: 0 };
   const otherPlayW = lnPct >= 70 ? 0.024 : 0.04;
@@ -1754,29 +1753,36 @@ function rawPredictA320(mapObj, opts = {}) {
       wMap[gk] += otherPlayW * m;
     }
   }
-  if (lnRelW > 0) wMap.REL += lnRelW;
+  if (lnPct >= 30) {
+    const lnFloorEach = 0.28 * Math.min(1.0, (lnPct - 25.0) / 55.0);
+    if (!core.includes('CRD')) wMap.CRD = Math.max(wMap.CRD, lnFloorEach);
+    if (!core.includes('REL')) wMap.REL = Math.max(wMap.REL, lnFloorEach);
+  } else if (lnPct >= 25 && !core.includes('REL')) {
+    wMap.REL += 0.08;
+  }
   const usedW = wMap.ACC + wMap.TECH + wMap.STA + wMap.FOC + wMap.CON + wMap.SPD + wMap.JACK + wMap.CRD + wMap.REL;
   const remCoreW = Math.max(0.20, 1.0 - usedW);
   wMap[core[0]] += remCoreW / 2.0;
   wMap[core[1]] += remCoreW / 2.0;
-  let effPower = 0;
-  for (const k of Object.keys(wMap)) effPower += wMap[k] * eff[k];
+  let effPower = 0, totW = 0;
+  for (const k of Object.keys(wMap)) { effPower += wMap[k] * eff[k]; totW += wMap[k]; }
+  if (totW > 0) effPower /= totW;
 
-  // Core shortboard mitigation from Hexagon talent (0.08 vs 0.13)
+  // Core shortboard mitigation from Hexagon talent (0.06 vs 0.11)
   let minCore = Math.min(eff[core[0]], eff[core[1]]);
   if (lnPct >= 30) minCore = Math.min(minCore, eff.REL);
   const shortboardGap = Math.max(0, cAvg - minCore);
-  effPower -= shortboardGap * (hasTalent('hex') ? 0.08 : 0.13);
+  effPower -= shortboardGap * (hasTalent('hex') ? 0.06 : 0.11);
 
-  // Gameplay-wide Rice-scaled extreme shortboard penalty (5-player 186-play calibrated: ZERO impact when effPower - minPlay <= 22; scales with Rice ratio on hybrid/rice charts!)
+  // Gameplay-wide Rice-scaled extreme shortboard penalty (227-play V22 calibrated: ZERO impact when effPower - minPlay <= 23)
   const minPlay = Math.min(eff.ACC, eff.SPD, eff.STA, eff.JACK, eff.CRD, eff.REL, eff.TECH);
   const riceFrac = Math.max(0.0, Math.min(1.0, (100.0 - lnPct) / 100.0));
-  const extRate = 0.10 + 0.78 * riceFrac;
-  const extremeShortPen = Math.max(0, (effPower - minPlay) - 22.0) * extRate * (hasTalent('hex') ? 0.72 : 1.0);
+  const extRate = 0.04 + 0.72 * riceFrac;
+  const extremeShortPen = Math.max(0, (effPower - minPlay) - 23.0) * extRate * (hasTalent('hex') ? 0.72 : 1.0);
   effPower -= extremeShortPen;
-  // Extreme asymmetric core imbalance guard (calibrated across Street - Phi & Gamma/Delta JACK=20/TECH=79 runs)
+  // Asymmetric core imbalance guard (Rice-scaled so high-LN JACK+CRD / TECH+JACK charts don't double-penalize!)
   const coreDiffMap = Math.abs(eff[core[0]] - eff[core[1]]);
-  effPower -= Math.max(0, coreDiffMap - 20.0) * 0.16;
+  effPower -= Math.max(0, coreDiffMap - 20.0) * (0.08 * (0.25 + 0.75 * riceFrac));
   // LN Wall hold-stamina & multi-finger pressure relief
   if (hasTalent('lnwall') && lnPct >= 30) effPower += 2.2;
 
@@ -5970,9 +5976,9 @@ function evalTowerSingleCore(opt, floorCtx, core, lnPct, lenSec, statsOverride =
 
     const minPlay = Math.min(eff.ACC, eff.SPD, eff.STA, eff.JACK, eff.CRD, eff.REL, eff.TECH);
     const riceFrac = Math.max(0.0, Math.min(1.0, (100.0 - lnPct) / 100.0));
-    const extRate = 0.10 + 0.78 * riceFrac;
+    const extRate = 0.04 + 0.72 * riceFrac;
     // Approximate raw pre-penalty shortboard deduction for diagnostic display
-    extPen = Math.max(0, (base.effPower - minPlay) - 22.0) * extRate * (hasTalent('hex') ? 0.72 : 1.0);
+    extPen = Math.max(0, (base.effPower - minPlay) - 23.0) * extRate * (hasTalent('hex') ? 0.72 : 1.0);
   } finally {
     state.stats = origStats;
   }
