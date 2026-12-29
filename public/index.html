@@ -5023,7 +5023,7 @@ const ACHIEVEMENTS = [
   { id:'dan_peak', cat:'破陣之路', name:'常規之巔', flavor:'立於常規高塔最後一層俯瞰群山。', cond:'條件推測：通過常規最高層（θ 段）' },
   { id:'ln1', cat:'破陣之路', name:'長條初學', flavor:'學會何時按下，也開始學會何時放手。', cond:'通過 LN 1 段' },
   { id:'ln10', cat:'破陣之路', name:'十段麵條師', flavor:'在漫天長條之中依然游刃有餘。', cond:'通過 LN 10 段' },
-  { id:'ln_night_end', cat:'破陣之路', name:'夜風彼端', flavor:'從破曉走到夜風，完成長條的輪迴。', cond:'條件推測：通過 LN 13 段「夜」或全系列' },
+  { id:'ln_night_end', cat:'破陣之路', name:'夜風彼端', flavor:'從破曉走到夜風，完成長條的輪迴。', cond:'通過 LN 16 段「夜風」' },
   { id:'dual10', cat:'破陣之路', name:'雙修並行', flavor:'無論點按還是長按，兩條路皆已小成。', cond:'雙 10 段解鎖第 2 天賦格' },
   { id:'dan_eps', cat:'破陣之路', name:'十五重天', flavor:'常規段位登上 ε 階梯。', cond:'通過常規 15 段（ε）' },
   { id:'ln_yume_ach', cat:'破陣之路', name:'夢境行者', flavor:'長條段位抵達 夢 的彼端。', cond:'通過 LN 15 段（夢）' },
@@ -5183,7 +5183,7 @@ function evaluateAchievement(a) {
       return state.totalPP >= 17500
         ? { feas:'SOON', msg:`目前 ${state.totalPP.toFixed(0)} / 20,000 pp（還差 ${(20000 - state.totalPP).toFixed(0)} pp）` }
         : { feas:'HARD', msg:`目前 ${state.totalPP.toFixed(0)} / 20,000 pp（平均每張 Top BP 需達 1,000 pp，屬後期大目標）` };
-    case 'ln_night_end': return danTip('ln_night', 'LN 夜');
+    case 'ln_night_end': return danTip('ln_yokaze', 'LN 夜風');
     case 'dan_eps': return danTip('reg_epsilon', '常規 ε');
     case 'ln_yume_ach': return danTip('ln_yume', 'LN 夢');
     case 'dan_peak': return danTip('reg_theta', '常規 θ');
