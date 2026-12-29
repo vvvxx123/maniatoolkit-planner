@@ -213,6 +213,35 @@
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     padding: 6px 8px; background: #0d1220; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 6px;
   }
+  .tw-floor {
+    background: #0d1220; border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px 14px; margin-top: 12px;
+  }
+  .tw-floor-hdr {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    padding-bottom: 8px; margin-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,.07);
+    font-size: 13px;
+  }
+  .tw-opt {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 12px; margin-bottom: 8px; transition: border-color .15s;
+  }
+  .tw-opt:last-child { margin-bottom: 0; }
+  .tw-opt.rank-1 { border-color: var(--green); background: rgba(16,185,129,.08); }
+  .tw-opt.rank-2 { border-color: rgba(56,189,248,.35); }
+  .tw-opt.rank-3 { border-color: rgba(244,63,94,.28); opacity: .92; }
+  .tw-opt-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+  .tw-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; font-size: 11.5px; }
+  .tw-chip {
+    background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.08);
+    border-radius: 6px; padding: 2px 7px; color: var(--muted);
+  }
+  .tw-chip.good { color: #6ee7b7; border-color: rgba(16,185,129,.35); background: rgba(16,185,129,.1); }
+  .tw-chip.warn { color: #fcd34d; border-color: rgba(245,158,11,.35); background: rgba(245,158,11,.1); }
+  .tw-chip.bad  { color: #fda4af; border-color: rgba(244,63,94,.35); background: rgba(244,63,94,.1); }
+  .tw-mini-tbl { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+  .tw-mini-tbl th, .tw-mini-tbl td { padding: 5px 7px; border-bottom: 1px solid rgba(255,255,255,.06); text-align: left; }
+  .tw-mini-tbl th { color: var(--muted); font-weight: 600; }
 </style>
 </head>
 <body>
@@ -260,6 +289,7 @@
     <button class="tab-btn" data-tab="maps">🗺️ 4K 高 Δ 圖庫 (<span id="map-count">0</span>)</button>
     <button class="tab-btn" data-tab="import">📥 貼上 DC 結算（實時更新）</button>
     <button class="tab-btn" data-tab="dan">🏆 段位模擬＆BP＆備份</button>
+    <button class="tab-btn" data-tab="tower">🗼 爬塔三選一</button>
     <button class="tab-btn" data-tab="ach">🏅 成就攻略 (<span id="ach-count">0/73</span>)</button>
     <button class="tab-btn" data-tab="quiz">🔤 開字母猜歌＆Wordle 機器人</button>
   </div>
@@ -474,6 +504,44 @@
         <span id="bp-meta" style="font-size:12px;color:var(--muted);"></span>
       </h2>
       <div id="bp-list" class="bp-grid"></div>
+    </div>
+  </div>
+
+  <!-- TAB 5.5: TOWER 3-CHOICE RECOMMENDER & OPTIMAL TP PLANNER -->
+  <div id="tab-tower" class="panel">
+    <div class="grid-2">
+      <div class="card">
+        <h2>
+          <span>🗼 爬塔三選一推薦（貼上自動查 LN%／長度／鍵型＋算通關率）</span>
+          <span id="tower-status" style="font-size:12px;color:var(--muted);">待貼上爬塔題目</span>
+        </h2>
+        <div class="note" style="margin-bottom:10px;">
+          直接從 Discord 複製整段 <b>🗼 爬塔挑戰</b>（單層或一次多層皆可）貼到下方，系統會自動查詢每張 4K 譜面的真實 <b>LN 比例、時長、BPM、NPS 與推斷鍵型</b>，再結合你目前的九維、外設、天賦與實測校準，排出<b>單場過關率最高</b>的選項！
+        </div>
+        <textarea id="tower-input" style="min-height:150px;" placeholder="直接貼上 Discord 的 🗼 爬塔挑戰 文字（貼上後會自動分析）...&#10;&#10;範例：&#10;🗼 爬塔挑戰｜第 102 / 160 層&#10;• 本層目標難度：59.75（僅供系統配圖，不顯示譜面 SR）&#10;• 通關條件：ScoreV2 + 準度 ≥ 98%&#10;選項 1｜Artist - Title&#10;版本：Diff｜Mod：NM｜OD：8.5｜物件數：1954"></textarea>
+        <div class="flex-row" style="margin-top:10px;">
+          <button class="btn" id="btn-tower-analyze">⚡ 分析三選一</button>
+          <button class="btn sec" id="btn-tower-clear">清空</button>
+        </div>
+        <div id="tower-results"></div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>📈 爬塔最穩加點模擬（依目前面板／天賦即時算）</span>
+        </h2>
+        <div class="flex-row" style="margin-bottom:10px;font-size:12.5px;">
+          <label style="color:var(--muted);">模擬層數:</label>
+          <input type="number" id="tower-plan-floor" value="105" min="1" max="160" style="width:68px;padding:4px 7px;" />
+          <label style="color:var(--muted);">目標難度:</label>
+          <input type="number" id="tower-plan-val" value="61.76" step="0.01" style="width:78px;padding:4px 7px;" />
+          <label style="color:var(--muted);">通關≥:</label>
+          <input type="number" id="tower-plan-acc" value="98" step="0.5" min="80" max="99.9" style="width:64px;padding:4px 7px;" />
+          <label style="color:var(--muted);">投入TP:</label>
+          <input type="number" id="tower-plan-budget" value="150" min="0" max="3000" step="10" style="width:74px;padding:4px 7px;" />
+        </div>
+        <div id="tower-plan-box"></div>
+      </div>
     </div>
   </div>
 
@@ -3777,7 +3845,7 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
 
 // ==================== MASTER RENDER & EVENTS (LAZY PER-TAB + CACHED) ====================
 let _activeTab = 'profile';
-const _dirtyTabs = { profile: true, maps: true, import: true, dan: true, ach: true };
+const _dirtyTabs = { profile: true, maps: true, import: true, dan: true, tower: true, ach: true };
 
 let _trecTimer = null;
 function renderTabIfDirty(tab, light = false) {
@@ -3797,12 +3865,13 @@ function renderTabIfDirty(tab, light = false) {
   else if (tab === 'maps') renderMapsTable();
   else if (tab === 'import') renderCalibSummary();
   else if (tab === 'dan') renderDanAndHistory();
+  else if (tab === 'tower') renderTowerTab();
   else if (tab === 'ach') renderAchievements();
 }
 
 function renderAll(light = false) {
   invalidateMathCaches();
-  _dirtyTabs.profile = _dirtyTabs.maps = _dirtyTabs.import = _dirtyTabs.dan = _dirtyTabs.ach = true;
+  _dirtyTabs.profile = _dirtyTabs.maps = _dirtyTabs.import = _dirtyTabs.dan = _dirtyTabs.tower = _dirtyTabs.ach = true;
   renderHeader();
   renderTabIfDirty(_activeTab, light);
   saveState();
@@ -5646,6 +5715,669 @@ document.getElementById('cloud-id')?.addEventListener('change', async e => {
   }
 });
 document.getElementById('btn-cloud-refresh')?.addEventListener('click', () => pollCloudInbox(true));
+
+// ==================== TOWER 3-CHOICE RECOMMENDER & OPTIMAL TP PLANNER ====================
+const _towerMetaCache = new Map();
+let _towerParsedFloors = [];
+let _towerBusy = false;
+let _towerInputTimer = null;
+
+function normTowerStr(s) {
+  return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function escTowerHtml(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function erfApprox(x) {
+  const sign = x < 0 ? -1 : 1;
+  const ax = Math.abs(x);
+  const t = 1.0 / (1.0 + 0.3275911 * ax);
+  const y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-ax * ax);
+  return sign * y;
+}
+
+function normalPassProb(meanPct, targetPct, sigmaPct) {
+  const z = (meanPct - targetPct) / Math.max(0.12, sigmaPct);
+  return Math.max(0.001, Math.min(0.999, 0.5 * (1.0 + erfApprox(z / Math.SQRT2))));
+}
+
+function parseTowerPrompts(rawText) {
+  const text = String(rawText || '').replace(/\r/g, '').trim();
+  if (!text) return [];
+  // Split into floor blocks whenever a new Tower header appears at line start
+  const splitRe = /(?=(?:^|\n)(?:🗼\s*)?爬塔挑戰\s*[｜|])/;
+  const rawBlocks = text.split(splitRe).map(s => s.trim()).filter(Boolean);
+  const blocks = rawBlocks.length ? rawBlocks : [text];
+  const floors = [];
+
+  for (const blk of blocks) {
+    const fMatch = blk.match(/第\s*(\d+)\s*\/\s*(\d+)\s*層/);
+    const valMatch = blk.match(/目標難度[：:]\s*([\d.]+)/);
+    const accMatch = blk.match(/準度\s*[≥>=]+\s*([\d.]+)\s*%/);
+    const rewMatch = blk.match(/首通獎勵[：:]\s*\+?(\d+)\s*TP/i);
+    const cpMatch = blk.match(/目前紀錄點[：:]\s*第\s*(\d+)\s*層/);
+    const forceV2 = /ScoreV2|\bV2\b/i.test(blk) || !/ScoreV1|\bV1\b/i.test(blk);
+
+    const lines = blk.split('\n').map(l => l.trim()).filter(Boolean);
+    const options = [];
+    for (let i = 0; i < lines.length; i++) {
+      const mOpt = lines[i].match(/^選項\s*(\d+)\s*[｜|]\s*(.+)$/);
+      if (!mOpt) continue;
+      const idx = parseInt(mOpt[1], 10);
+      const songStr = mOpt[2].trim();
+      let artist = '', title = songStr;
+      const dashIdx = songStr.indexOf(' - ');
+      if (dashIdx > 0) {
+        artist = songStr.slice(0, dashIdx).trim();
+        title = songStr.slice(dashIdx + 3).trim();
+      }
+      const nextLine = lines[i + 1] || '';
+      const mMeta = nextLine.match(/版本[：:]\s*(.+?)\s*[｜|]\s*Mod[：:]\s*([A-Za-z0-9+]+)\s*[｜|]\s*OD[：:]\s*([\d.]+)\s*[｜|]\s*物件數[：:]\s*([\d,]+)/i);
+      if (mMeta) {
+        options.push({
+          idx,
+          artist,
+          title,
+          rawSong: songStr,
+          version: mMeta[1].trim(),
+          mod: mMeta[2].trim().toUpperCase(),
+          od: parseFloat(mMeta[3]) || 8.0,
+          notes: parseInt(mMeta[4].replace(/,/g, ''), 10) || 2500
+        });
+        i++;
+      } else {
+        options.push({
+          idx,
+          artist,
+          title,
+          rawSong: songStr,
+          version: '',
+          mod: 'NM',
+          od: 8.0,
+          notes: 2500
+        });
+      }
+    }
+    if (options.length) {
+      const floorNum = fMatch ? parseInt(fMatch[1], 10) : null;
+      const fallbackVal = floorNum != null ? Math.round((58.41 + (floorNum - 100) * 0.67) * 100) / 100 : 58.41;
+      floors.push({
+        floor: floorNum,
+        maxFloor: fMatch ? parseInt(fMatch[2], 10) : 160,
+        targetVal: valMatch ? parseFloat(valMatch[1]) : fallbackVal,
+        targetAcc: accMatch ? parseFloat(accMatch[1]) : 98.0,
+        forceV2,
+        rewardTP: rewMatch ? parseInt(rewMatch[1], 10) : null,
+        checkpoint: cpMatch ? parseInt(cpMatch[1], 10) : null,
+        options
+      });
+    }
+  }
+  return floors;
+}
+
+function findTowerSetIds(artist, title) {
+  if (!Array.isArray(TITLE_DB) || !TITLE_DB.length) return [];
+  const nt = normTowerStr(title);
+  const na = normTowerStr(artist);
+  if (!nt) return [];
+  const exact = [], partial = [];
+  for (const r of TITLE_DB) {
+    if (((Number(r[4]) || 0) & 1) === 0) continue; // 4K only
+    const rt = normTowerStr(r[1]);
+    const ra = normTowerStr(r[2]);
+    if (rt === nt) {
+      if (!na || ra === na || ra.includes(na) || na.includes(ra)) exact.push(r[0]);
+      else partial.push(r[0]);
+    } else if (nt.length >= 4 && (rt.includes(nt) || nt.includes(rt)) && na && (ra.includes(na) || na.includes(ra))) {
+      partial.push(r[0]);
+    }
+  }
+  return [...new Set([...exact, ...partial])].slice(0, 4);
+}
+
+function findLocalTowerMap(opt) {
+  const nt = normTowerStr(opt.title);
+  const nv = normTowerStr(opt.version);
+  const na = normTowerStr(opt.artist);
+  const candidates = [...(state.maps || []), ...(state.history || [])];
+  let best = null, bestSc = 0;
+  for (const m of candidates) {
+    const mt = normTowerStr(m.title);
+    if (!mt) continue;
+    let sc = 0;
+    if (nt && mt.includes(nt)) sc += 40;
+    if (na && mt.includes(na)) sc += 20;
+    if (nv && mt.includes(nv)) sc += 50;
+    if (opt.notes && m.notes && Math.abs(m.notes - opt.notes) <= 30) sc += 25;
+    if (sc >= 85 && sc > bestSc) {
+      bestSc = sc;
+      best = m;
+    }
+  }
+  return best;
+}
+
+function inferTowerCores(opt, meta, localMatch) {
+  if (localMatch && Array.isArray(localMatch.core) && localMatch.core.length >= 2) {
+    return {
+      verified: true,
+      primary: localMatch.core,
+      candidates: [localMatch.core],
+      tag: '本機已驗證鍵型'
+    };
+  }
+  const ln = meta && meta.lnPct != null ? meta.lnPct : null;
+  const verAll = `${opt.version || ''} ${opt.title || ''}`.toLowerCase();
+  if (ln != null) {
+    if (ln >= 45) return { verified: false, primary: ['CRD', 'REL'], candidates: [['CRD', 'REL']], tag: '高長條 LN' };
+    if (ln >= 25) return { verified: false, primary: ['CRD', 'REL'], candidates: [['CRD', 'REL'], ['SPD', 'REL']], tag: '混條 Hybrid' };
+    // Pure / low-LN Rice: inspect keywords, then evaluate Rice candidates
+    if (/chordjack|\bcj\b|\bjack\b|vibro|minijack|dense/.test(verAll)) {
+      return { verified: false, primary: ['JACK', 'TECH'], candidates: [['JACK', 'TECH'], ['SPD', 'JACK']], tag: 'Rice 疊鍵傾向' };
+    }
+    if (/\bsv\b|tech|gimmick|chaos|weird|polyrhythm|dump|destwuc|testest/.test(verAll)) {
+      return { verified: false, primary: ['SPD', 'TECH'], candidates: [['SPD', 'TECH'], ['JACK', 'TECH']], tag: 'Rice 技術傾向' };
+    }
+    if (/stream|stamina|marathon|\bjs\b|\bhs\b|speed/.test(verAll) || (meta.lenSec || 0) >= 240) {
+      return { verified: false, primary: ['SPD', 'STA'], candidates: [['SPD', 'STA'], ['SPD', 'TECH']], tag: 'Rice 耐力/高速' };
+    }
+    return {
+      verified: false,
+      primary: ['SPD', 'TECH'],
+      candidates: [['SPD', 'JACK'], ['SPD', 'TECH'], ['SPD', 'STA'], ['JACK', 'TECH']],
+      tag: 'Rice 綜合鍵型'
+    };
+  }
+  // Fallback when catboy metadata is unavailable
+  if (/\bln\b|long\s*note|rice\s*&\s*ln|inverse|release/.test(verAll)) {
+    return { verified: false, primary: ['CRD', 'REL'], candidates: [['CRD', 'REL']], tag: '關鍵字推測 LN' };
+  }
+  return {
+    verified: false,
+    primary: ['SPD', 'TECH'],
+    candidates: [['SPD', 'JACK'], ['SPD', 'TECH'], ['SPD', 'STA'], ['CRD', 'REL']],
+    tag: '未知鍵型(推估)'
+  };
+}
+
+function evalTowerSingleCore(opt, floorCtx, core, lnPct, lenSec, statsOverride = null) {
+  const modRaw = String(opt.mod || 'NM').toUpperCase();
+  const isDT = modRaw.includes('DT') || modRaw.includes('NC');
+  const isHR = modRaw.includes('HR');
+  const isHT = modRaw.includes('HT');
+  const isV2 = floorCtx.forceV2 !== false;
+  const effMod = (modRaw === 'NM' ? '' : modRaw) + (isV2 && !modRaw.includes('V2') ? 'V2' : '');
+  // Convert floor targetVal (bot base val before player's overclock/surgeon reduction) back to SunnySR
+  const sunEst = Math.max(1.0, (floorCtx.targetVal + 8.65 - (isHR ? 3.5 : 0)) / 10.8);
+  const adjLenSec = isDT ? Math.round(lenSec / 1.5) : (isHT ? Math.round(lenSec / 0.75) : lenSec);
+
+  const origStats = state.stats;
+  if (statsOverride) state.stats = statsOverride;
+  let base, eff, calib, meanA320, v2Acc, sigmaPct, odAdjPct, extPen;
+  try {
+    const mapObj = {
+      sun: sunEst,
+      off: sunEst,
+      mod: effMod || 'V2',
+      lenSec: adjLenSec,
+      ln: lnPct,
+      core,
+      od: opt.od || 8.0,
+      notes: opt.notes || 2500
+    };
+    base = rawPredictA320(mapObj, { forceV2: isV2 });
+    eff = getEffectiveStats({ isV2, isDT, isHR, lenSec: adjLenSec, lnPct, isTech: core.includes('TECH') }).withTalent;
+    calib = getCalibOffset(getCalibContextKey(effMod || 'V2', lnPct));
+    meanA320 = base.a320 + calib;
+    const accSlopeM = eff.ACC < 63 ? 0.00010 : 0.00055;
+    const accCeil = Math.min(0.994, 0.978 + (eff.ACC - 63) * accSlopeM + (!isV2 ? 0.004 : 0) + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
+    if (meanA320 > accCeil - 0.010) {
+      meanA320 = accCeil - 0.010 * Math.exp(-(meanA320 - (accCeil - 0.010)) / 0.010);
+    }
+    meanA320 = Math.max(0.55, Math.min(0.996, meanA320));
+
+    const v2Shift = (isHR ? 0.0175 : 0.0128) + Math.max(-0.003, Math.min(0.003, (63 - eff.ACC) * 0.00015));
+    const odDelta = (Number(opt.od) || 8.0) - 8.0;
+    const accFactor = Math.max(0.45, Math.min(1.25, 1.0 + (63 - eff.ACC) * 0.008));
+    odAdjPct = -odDelta * 0.16 * accFactor;
+    if (hasTalent('surgeon') && !isHR && (Number(opt.od) || 0) >= 8.5 && odAdjPct < 0) odAdjPct *= 0.5;
+    v2Acc = Math.max(55.0, Math.min(99.95, (meanA320 + v2Shift) * 100.0 + odAdjPct));
+
+    const noteScale = Math.min(1.45, Math.max(0.65, Math.sqrt(5000.0 / Math.max(1500.0, opt.notes || 2500))));
+    const conScale = Math.max(0.75, Math.min(1.18, 1.0 - (eff.CON - 65) * 0.006));
+    let sigma = (0.0022 + Math.max(0, base.gap - 2.0) * 0.00038) * (isDT ? 2.15 : 0.85) * noteScale * conScale;
+    if (hasTalent('lnwall') && lnPct >= 30) sigma *= 0.88;
+    sigmaPct = sigma * 100.0;
+
+    const minPlay = Math.min(eff.ACC, eff.SPD, eff.STA, eff.JACK, eff.CRD, eff.REL, eff.TECH);
+    const riceFrac = Math.max(0.0, Math.min(1.0, (100.0 - lnPct) / 100.0));
+    const extRate = 0.10 + 0.78 * riceFrac;
+    // Approximate raw pre-penalty shortboard deduction for diagnostic display
+    extPen = Math.max(0, (base.effPower - minPlay) - 22.0) * extRate * (hasTalent('hex') ? 0.72 : 1.0);
+  } finally {
+    state.stats = origStats;
+  }
+
+  const passProb = normalPassProb(v2Acc, floorCtx.targetAcc, sigmaPct);
+  return { core, v2Acc, sigmaPct, passProb, effPower: base.effPower, val: base.val, gap: base.gap, odAdjPct, extPen, lenSec: adjLenSec };
+}
+
+function evaluateTowerOption(opt, floorCtx) {
+  const cacheKey = `${normTowerStr(opt.artist)}|${normTowerStr(opt.title)}|${normTowerStr(opt.version)}|${opt.notes}|${opt.od}`;
+  const catMeta = _towerMetaCache.get(cacheKey) || null;
+  const localMatch = findLocalTowerMap(opt);
+
+  let source = 'est', sourceLabel = '⚪ 貼文估算';
+  let lnPct = 20; // conservative default when unknown
+  let lenSec = Math.max(90, Math.min(420, Math.round((opt.notes || 2500) / 17.5)));
+  let bid = 0, bpm = 0, nps = 0, offSr = 0;
+
+  if (localMatch && localMatch.ln != null) {
+    source = 'local';
+    sourceLabel = '🔵 本機圖庫';
+    lnPct = Number(localMatch.ln);
+    lenSec = localMatch.lenSec || parseLenSec(localMatch.len) || lenSec;
+    bid = Number(localMatch.bid) || 0;
+    offSr = Number(localMatch.off) || 0;
+  }
+  if (catMeta && catMeta.found) {
+    source = localMatch ? 'both' : 'catboy';
+    sourceLabel = localMatch ? '🟢 圖庫＋catboy精準' : '🟢 catboy 精準譜面';
+    if (catMeta.lnPct != null) lnPct = catMeta.lnPct;
+    if (catMeta.lenSec > 0) lenSec = catMeta.lenSec;
+    if (catMeta.bid) bid = catMeta.bid;
+    bpm = catMeta.bpm || 0;
+    nps = catMeta.nps || 0;
+    offSr = catMeta.offSr || offSr;
+  }
+
+  const coreInfo = inferTowerCores(opt, catMeta, localMatch);
+  const evals = coreInfo.candidates.map(c => evalTowerSingleCore(opt, floorCtx, c, lnPct, lenSec));
+  // Conservative blend when multiple unverified cores exist: 60% average + 40% worst-case
+  const avgAcc = evals.reduce((s, e) => s + e.v2Acc, 0) / evals.length;
+  const minEval = evals.reduce((a, b) => (b.v2Acc < a.v2Acc ? b : a), evals[0]);
+  const maxEval = evals.reduce((a, b) => (b.v2Acc > a.v2Acc ? b : a), evals[0]);
+  const avgProb = evals.reduce((s, e) => s + e.passProb, 0) / evals.length;
+  const minProb = minEval.passProb;
+  const avgGap = evals.reduce((s, e) => s + e.gap, 0) / evals.length;
+  const avgEff = evals.reduce((s, e) => s + e.effPower, 0) / evals.length;
+  const avgSigma = evals.reduce((s, e) => s + e.sigmaPct, 0) / evals.length;
+
+  const scoreAcc = evals.length > 1 ? (0.60 * avgAcc + 0.40 * minEval.v2Acc) : avgAcc;
+  const scoreProb = evals.length > 1 ? (0.60 * avgProb + 0.40 * minProb) : avgProb;
+
+  const reasons = [];
+  if (catMeta && catMeta.found) {
+    if (lnPct >= 45) reasons.push({ cls: 'good', txt: `高 LN (${lnPct}%)` });
+    else if (lnPct >= 25) reasons.push({ cls: 'good', txt: `混條 LN (${lnPct}%)` });
+    else reasons.push({ cls: (minEval.v2Acc < floorCtx.targetAcc ? 'bad' : 'warn'), txt: `純 Rice (${lnPct}% LN)` });
+  }
+  if (opt.od <= 7.7) reasons.push({ cls: 'good', txt: `OD ${opt.od} 寬鬆` });
+  else if (opt.od >= 8.5) reasons.push({ cls: 'warn', txt: `OD ${opt.od} 偏嚴` });
+  if ((opt.notes || 0) >= 4200 && scoreAcc >= floorCtx.targetAcc) reasons.push({ cls: 'good', txt: `高物量波動小 (±${avgSigma.toFixed(2)}%)` });
+  else if ((opt.notes || 0) <= 2200) reasons.push({ cls: (scoreAcc < floorCtx.targetAcc ? 'warn' : ''), txt: `短物量波動大 (±${avgSigma.toFixed(2)}%)` });
+  if (minEval.lenSec <= 120) reasons.push({ cls: 'good', txt: `短圖減壓 (${Math.floor(minEval.lenSec/60)}:${String(minEval.lenSec%60).padStart(2,'0')})` });
+  else if (minEval.lenSec >= 300) reasons.push({ cls: 'warn', txt: `長圖耗耐力 (${Math.floor(minEval.lenSec/60)}:${String(minEval.lenSec%60).padStart(2,'0')})` });
+  if (minEval.extPen >= 2.0) reasons.push({ cls: 'bad', txt: `短板扣分偏高` });
+  if (String(opt.mod).includes('HR')) reasons.push({ cls: 'bad', txt: `HR 嚴判高壓` });
+  if (String(opt.mod).includes('DT') && hasTalent('overclock')) reasons.push({ cls: 'good', txt: `⏩ 倍速超頻 -2.0` });
+
+  return {
+    opt,
+    catMeta,
+    source,
+    sourceLabel,
+    bid,
+    lnPct: (catMeta && catMeta.found) || (localMatch && localMatch.ln != null) ? lnPct : null,
+    lenSec: minEval.lenSec,
+    bpm,
+    nps,
+    offSr,
+    coreInfo,
+    evals,
+    scoreAcc,
+    minAcc: minEval.v2Acc,
+    maxAcc: maxEval.v2Acc,
+    sigmaPct: avgSigma,
+    scoreProb,
+    avgGap,
+    avgEff,
+    val: minEval.val,
+    reasons
+  };
+}
+
+async function fetchMissingTowerMetadata(floors) {
+  const missing = [];
+  const keyList = [];
+  for (const fl of floors) {
+    for (const opt of fl.options) {
+      const k = `${normTowerStr(opt.artist)}|${normTowerStr(opt.title)}|${normTowerStr(opt.version)}|${opt.notes}|${opt.od}`;
+      if (_towerMetaCache.has(k)) continue;
+      keyList.push(k);
+      missing.push({
+        artist: opt.artist,
+        title: opt.title,
+        version: opt.version,
+        od: opt.od,
+        notes: opt.notes,
+        setIds: findTowerSetIds(opt.artist, opt.title)
+      });
+    }
+  }
+  if (!missing.length) return;
+  try {
+    for (let start = 0; start < missing.length; start += 15) {
+      const chunk = missing.slice(start, start + 15);
+      const keys = keyList.slice(start, start + 15);
+      const resp = await fetch('/api/tower-lookup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: chunk })
+      });
+      if (!resp.ok) break;
+      const data = await resp.json();
+      if (data && data.ok && Array.isArray(data.results)) {
+        data.results.forEach((res, i) => {
+          _towerMetaCache.set(keys[i], res || { found: false });
+        });
+      }
+    }
+  } catch (_) {
+    // Offline or local file:// mode: stay graceful with local DB / fallback estimation
+  }
+}
+
+function renderTowerResults() {
+  const box = document.getElementById('tower-results');
+  const stEl = document.getElementById('tower-status');
+  if (!box) return;
+  if (!_towerParsedFloors.length) {
+    box.innerHTML = `<div class="note" style="margin-top:12px;">貼上 Discord 的 <b>🗼 爬塔挑戰</b> 訊息後，這裡會立即顯示每張譜面的 <b>LN% / 長度 / 預估 V2 準度 / 單場過關率</b> 與首選推薦。</div>`;
+    if (stEl) stEl.textContent = '待貼上爬塔題目';
+    return;
+  }
+
+  let html = '';
+  for (const fl of _towerParsedFloors) {
+    const ranked = fl.options
+      .map(opt => evaluateTowerOption(opt, fl))
+      .sort((a, b) => (b.scoreProb - a.scoreProb) || (b.scoreAcc - a.scoreAcc));
+
+    const best = ranked[0];
+    const second = ranked[1];
+    const probPct = (best.scoreProb * 100).toFixed(1);
+    const marginAcc = second ? (best.scoreAcc - second.scoreAcc) : 0;
+    const probColor = best.scoreProb >= 0.85 ? 'var(--green)' : (best.scoreProb >= 0.50 ? 'var(--gold)' : 'var(--red)');
+    const fTitle = fl.floor != null ? `第 ${fl.floor} / ${fl.maxFloor} 層` : '爬塔挑戰';
+
+    html += `<div class="tw-floor">
+      <div class="tw-floor-hdr">
+        <div>
+          <b style="color:var(--cyan);font-size:14px;">🗼 ${escTowerHtml(fTitle)}</b>
+          <span style="color:var(--muted);margin-left:8px;">目標難度 <b style="color:var(--text);">${fl.targetVal.toFixed(2)}</b> ｜ 條件 <b>${fl.forceV2 ? 'ScoreV2 ' : ''}≥ ${fl.targetAcc}%</b>${fl.rewardTP ? ` ｜ 首通 <b style="color:var(--green);">+${fl.rewardTP} TP</b>` : ''}</span>
+        </div>
+        <span style="color:${probColor};font-weight:700;">🏆 推薦：選項 ${best.opt.idx}（通關率 ${probPct}%${second ? `，領先次選 +${marginAcc.toFixed(2)}%` : ''}）</span>
+      </div>`;
+
+    ranked.forEach((item, rIdx) => {
+      const rankCls = rIdx === 0 ? 'rank-1' : (rIdx === 1 ? 'rank-2' : 'rank-3');
+      const rankTag = rIdx === 0
+        ? `<span class="badge b-t0">🏆 #1 最穩推薦</span>`
+        : (rIdx === 1 ? `<span class="badge b-t1">#2 次選</span>` : `<span class="badge b-bad">#3 建議避開</span>`);
+      const pPct = (item.scoreProb * 100).toFixed(1);
+      const pCol = item.scoreProb >= 0.85 ? 'var(--green)' : (item.scoreProb >= 0.50 ? 'var(--gold)' : 'var(--red)');
+      const accRangeTxt = item.evals.length > 1
+        ? `（區間 ${item.minAcc.toFixed(2)}%～${item.maxAcc.toFixed(2)}%）`
+        : '';
+      const bidLink = item.bid
+        ? ` <a href="https://osu.ppy.sh/b/${item.bid}" target="_blank" rel="noopener" style="color:var(--cyan);font-size:11.5px;text-decoration:none;">🔗 b/${item.bid}</a>`
+        : '';
+      const lnStr = item.lnPct != null ? `LN ${item.lnPct}%` : 'LN 未查到';
+      const lenStr = `${Math.floor(item.lenSec / 60)}:${String(item.lenSec % 60).padStart(2, '0')}`;
+      const coreStr = item.coreInfo.candidates.length > 1 ? item.coreInfo.tag : `${item.coreInfo.primary.join('+')} (${item.coreInfo.tag})`;
+
+      html += `<div class="tw-opt ${rankCls}">
+        <div class="tw-opt-top">
+          <div>
+            ${rankTag}
+            <b style="margin-left:4px;">選項 ${item.opt.idx}｜${escTowerHtml(item.opt.rawSong)}</b>
+            ${item.opt.version ? `<span style="color:var(--muted);"> [${escTowerHtml(item.opt.version)}]</span>` : ''}${bidLink}
+          </div>
+          <div style="text-align:right;white-space:nowrap;">
+            <span style="font-size:14px;font-weight:700;color:${pCol};">過關率 ${pPct}%</span>
+            <span style="font-size:12px;color:var(--muted);margin-left:8px;">預估 V2 <b style="color:var(--text);">${item.scoreAcc.toFixed(2)}%</b> ± ${item.sigmaPct.toFixed(2)}%${accRangeTxt}</span>
+          </div>
+        </div>
+        <div class="tw-chips">
+          <span class="tw-chip">${item.sourceLabel}</span>
+          <span class="tw-chip">Mod ${escTowerHtml(item.opt.mod)} ｜ OD ${item.opt.od} ｜ ${item.opt.notes} 物</span>
+          <span class="tw-chip">${lnStr} ｜ ${lenStr}${item.nps ? ` ｜ ${item.nps} NPS` : ''}${item.bpm ? ` ｜ ${Math.round(item.bpm)} BPM` : ''}</span>
+          <span class="tw-chip">鍵型：${escTowerHtml(coreStr)}</span>
+          <span class="tw-chip">戰力 ${item.avgEff.toFixed(1)} vs 估值 ${item.val.toFixed(1)}（Δ ${item.avgGap >= 0 ? '+' : ''}${item.avgGap.toFixed(1)}）</span>
+          ${item.reasons.map(r => `<span class="tw-chip ${r.cls}">${escTowerHtml(r.txt)}</span>`).join('')}
+        </div>
+      </div>`;
+    });
+
+    html += `</div>`;
+  }
+  box.innerHTML = html;
+  if (stEl) stEl.textContent = `已分析 ${_towerParsedFloors.length} 層（共 ${_towerParsedFloors.reduce((s, f) => s + f.options.length, 0)} 張譜面）`;
+}
+
+async function analyzeTowerInput() {
+  const ta = document.getElementById('tower-input');
+  const stEl = document.getElementById('tower-status');
+  if (!ta) return;
+  const floors = parseTowerPrompts(ta.value);
+  _towerParsedFloors = floors;
+  if (!floors.length) {
+    renderTowerResults();
+    return;
+  }
+  // Sync right-hand TP planner with the latest pasted floor
+  const latest = floors[floors.length - 1];
+  const fIn = document.getElementById('tower-plan-floor');
+  const vIn = document.getElementById('tower-plan-val');
+  const aIn = document.getElementById('tower-plan-acc');
+  if (fIn && latest.floor != null) fIn.value = latest.floor;
+  if (vIn && latest.targetVal) vIn.value = latest.targetVal.toFixed(2);
+  if (aIn && latest.targetAcc) aIn.value = latest.targetAcc;
+  renderTowerPlanner();
+
+  // Immediate first render (local DB / cache), then enrich via /api/tower-lookup
+  renderTowerResults();
+  if (_towerBusy) return;
+  _towerBusy = true;
+  if (stEl) stEl.textContent = '⏳ 查詢 catboy 譜面 LN% 與時長中...';
+  try {
+    await loadTitleDB(false);
+    await fetchMissingTowerMetadata(floors);
+  } finally {
+    _towerBusy = false;
+  }
+  renderTowerResults();
+}
+
+const TOWER_ARCHETYPES = [
+  { name: '純長條 Full LN (65% LN)',  ln: 65, core: ['CRD', 'REL'],  len: 210, notes: 3500, w: 0.10 },
+  { name: '混條 Hybrid LN (35% LN)',  ln: 35, core: ['CRD', 'REL'],  len: 210, notes: 3500, w: 0.15 },
+  { name: '純 Rice 高速耐力 (SPD+STA)', ln: 8, core: ['SPD', 'STA'],  len: 240, notes: 4000, w: 0.20 },
+  { name: '純 Rice 技術 (SPD+TECH)',  ln: 8,  core: ['SPD', 'TECH'], len: 210, notes: 3500, w: 0.20 },
+  { name: '純 Rice 疊鍵 (SPD+JACK)',  ln: 5,  core: ['SPD', 'JACK'], len: 180, notes: 3200, w: 0.20 },
+  { name: '純 Rice 切疊 (JACK+TECH)', ln: 5,  core: ['JACK', 'TECH'],len: 180, notes: 3200, w: 0.15 }
+];
+
+function evalTowerArchetypes(floorCtx, statsOverride = null) {
+  return TOWER_ARCHETYPES.map(a => {
+    const res = evalTowerSingleCore({ mod: 'NM', od: 8.0, notes: a.notes }, floorCtx, a.core, a.ln, a.len, statsOverride);
+    return { ...a, ...res };
+  });
+}
+
+function scoreTowerBuild(rows, targetAcc) {
+  // Prioritize lifting failing/bottleneck archetypes so 3-choice floors never brick on all-Rice or all-LN
+  let s = 0;
+  for (const r of rows) {
+    const deficit = Math.max(0, targetAcc + 0.5 - r.v2Acc);
+    s += r.w * (r.v2Acc - deficit * 1.45 + r.passProb * 3.5);
+  }
+  return s;
+}
+
+function renderTowerPlanner() {
+  const box = document.getElementById('tower-plan-box');
+  if (!box) return;
+  const floorNum = Math.max(1, Math.min(160, parseInt(document.getElementById('tower-plan-floor')?.value, 10) || 105));
+  const targetVal = Math.max(10, parseFloat(document.getElementById('tower-plan-val')?.value) || (58.41 + (floorNum - 100) * 0.67));
+  const targetAcc = Math.max(80, Math.min(99.9, parseFloat(document.getElementById('tower-plan-acc')?.value) || 98.0));
+  const budget = Math.max(0, Math.min(3000, parseInt(document.getElementById('tower-plan-budget')?.value, 10) || 0));
+  const floorCtx = { floor: floorNum, targetVal, targetAcc, forceV2: true };
+
+  const curRows = evalTowerArchetypes(floorCtx);
+  const sim = { ...state.stats };
+  let spent = 0;
+  const deltaByKey = {};
+
+  if (budget > 0) {
+    for (let iter = 0; iter < 400; iter++) {
+      const baseRows = evalTowerArchetypes(floorCtx, sim);
+      const baseSc = scoreTowerBuild(baseRows, targetAcc);
+      let bestK = null, bestRatio = 0, bestCost = 0;
+      for (const s of STATS) {
+        const lv = sim[s.key];
+        if (lv >= 100) continue;
+        const cost = estimateTPCost(lv, s.key);
+        if (spent + cost > budget) continue;
+        sim[s.key] = lv + 1;
+        const gain = scoreTowerBuild(evalTowerArchetypes(floorCtx, sim), targetAcc) - baseSc;
+        sim[s.key] = lv;
+        const ratio = gain / Math.max(1, cost);
+        if (ratio > bestRatio) {
+          bestRatio = ratio;
+          bestK = s.key;
+          bestCost = cost;
+        }
+      }
+      if (!bestK) break;
+      sim[bestK]++;
+      spent += bestCost;
+      if (!deltaByKey[bestK]) deltaByKey[bestK] = { from: state.stats[bestK], to: sim[bestK], cost: bestCost };
+      else { deltaByKey[bestK].to = sim[bestK]; deltaByKey[bestK].cost += bestCost; }
+    }
+  }
+
+  const nextRows = evalTowerArchetypes(floorCtx, sim);
+  const upgrades = Object.entries(deltaByKey).sort((a, b) => b[1].cost - a[1].cost);
+
+  // Calculate missed dual-axis discount if upgrading an axis that has a dual-axis discount talent not currently equipped
+  const dualMap = { SPD: 'fastkey', JACK: 'fastkey', CRD: 'lnblood', REL: 'lnblood', TECH: 'readstam', STA: 'readstam', ACC: 'accocd', CON: 'accocd' };
+  let missedDisc = 0;
+  const activeT = activeTalents();
+  for (const [k, info] of upgrades) {
+    const dt = dualMap[k];
+    if (dt && !activeT.includes(dt)) {
+      const optT = activeT.includes('hex') ? ['hex', dt] : [dt];
+      const optCost = withTalents(optT, () => {
+        let sum = 0;
+        for (let lv = info.from; lv < info.to; lv++) sum += estimateTPCost(lv, k);
+        return sum;
+      });
+      missedDisc += Math.max(0, info.cost - optCost);
+    }
+  }
+
+  // Recommend best 2-slot Tower talent combo at current build
+  const maxSlots = Math.min(3, Math.max(2, Number(document.getElementById('trec-slots')?.value) || 2));
+  const candT = TALENTS.filter(t => t.id !== 'none' && t.id !== 'hunter').map(t => t.id);
+  const topT = candT.map(id => {
+    const sc = withTalents([id], () => scoreTowerBuild(evalTowerArchetypes(floorCtx), targetAcc));
+    return { id, sc };
+  }).sort((a, b) => b.sc - a.sc).slice(0, 6).map(x => x.id);
+  const curTSc = scoreTowerBuild(curRows, targetAcc);
+  let bestT = null;
+  for (const combo of getCombos(topT, Math.min(maxSlots, topT.length))) {
+    const rowsT = withTalents(combo, () => evalTowerArchetypes(floorCtx));
+    const sc = scoreTowerBuild(rowsT, targetAcc);
+    if (!bestT || sc > bestT.sc) bestT = { combo, sc, rows: rowsT };
+  }
+
+  let planHtml = '';
+  if (upgrades.length) {
+    const stepBadges = upgrades.map(([k, u]) => {
+      const disc = getActiveDiscountInfo(k);
+      return `<span class="tw-chip good"><b>${k}</b> ${u.from}→${u.to}（${u.cost} TP${disc.pct > 6 ? ' 🏷️-' + disc.pct + '%' : ''}）</span>`;
+    }).join('');
+    planHtml = `<div class="note" style="border-left-color:var(--green);background:rgba(16,185,129,.1);margin-bottom:10px;">
+      <b>🎯 投入 ${spent} / ${budget} TP 最穩爬塔加點路線（第 ${floorNum} 層，目標難度 ${targetVal.toFixed(2)}）：</b>
+      <div class="tw-chips" style="margin-top:6px;">${stepBadges}</div>
+      ${missedDisc > 0 ? `<div style="margin-top:6px;font-size:12px;color:var(--muted);">💡 其中點了未裝備雙軸打折的軸，少省的折扣僅約 <b style="color:var(--gold);">${missedDisc} TP</b>；推過幾層拿首通獎勵（+10~12 TP／層）即可立刻回本並解鎖更高層數！</div>` : ''}
+    </div>`;
+  } else {
+    planHtml = `<div class="note" style="margin-bottom:10px;">輸入預計投入的 TP（例如明天獲得的 <b>150 TP</b>），即可立即算出最能消滅翻車短板的加點順序。</div>`;
+  }
+
+  let tblHtml = `<table class="tw-mini-tbl">
+    <thead><tr><th>爬塔隨機鍵型</th><th>目前預估 V2</th><th>目前通關率</th>${upgrades.length ? '<th>加點後 V2</th><th>加點後通關率</th>' : ''}</tr></thead>
+    <tbody>`;
+  curRows.forEach((cr, i) => {
+    const nr = nextRows[i];
+    const cCol = cr.passProb >= 0.85 ? 'var(--green)' : (cr.passProb >= 0.50 ? 'var(--gold)' : 'var(--red)');
+    const nCol = nr.passProb >= 0.85 ? 'var(--green)' : (nr.passProb >= 0.50 ? 'var(--gold)' : 'var(--red)');
+    const dAcc = nr.v2Acc - cr.v2Acc;
+    tblHtml += `<tr>
+      <td>${escTowerHtml(cr.name)}</td>
+      <td><b>${cr.v2Acc.toFixed(2)}%</b></td>
+      <td style="color:${cCol};font-weight:700;">${(cr.passProb * 100).toFixed(0)}%</td>
+      ${upgrades.length ? `<td><b>${nr.v2Acc.toFixed(2)}%</b> <span style="color:var(--green);font-size:11px;">(+${dAcc.toFixed(2)}%)</span></td><td style="color:${nCol};font-weight:700;">${(nr.passProb * 100).toFixed(0)}%</td>` : ''}
+    </tr>`;
+  });
+  tblHtml += `</tbody></table>`;
+
+  let talHtml = '';
+  if (bestT && bestT.sc > curTSc + 0.1) {
+    const worstCur = Math.min(...curRows.map(r => r.v2Acc));
+    const worstBest = Math.min(...bestT.rows.map(r => r.v2Acc));
+    talHtml = `<div class="note" style="margin-top:10px;border-left-color:var(--purple);background:rgba(168,85,247,.1);">
+      🧬 <b>本層爬塔最強天賦（${maxSlots} 格）</b>：${formatTalentComboHtml(bestT.combo)}
+      <span style="color:var(--muted);">（最弱鍵型保底準度 ${worstCur.toFixed(2)}% → <b style="color:var(--green);">${worstBest.toFixed(2)}%</b>）</span>
+    </div>`;
+  }
+
+  box.innerHTML = planHtml + tblHtml + talHtml;
+}
+
+function renderTowerTab() {
+  renderTowerPlanner();
+  renderTowerResults();
+}
+
+document.getElementById('btn-tower-analyze')?.addEventListener('click', () => analyzeTowerInput());
+document.getElementById('btn-tower-clear')?.addEventListener('click', () => {
+  const ta = document.getElementById('tower-input');
+  if (ta) ta.value = '';
+  _towerParsedFloors = [];
+  renderTowerResults();
+});
+document.getElementById('tower-input')?.addEventListener('input', () => {
+  clearTimeout(_towerInputTimer);
+  _towerInputTimer = setTimeout(() => analyzeTowerInput(), 320);
+});
+document.getElementById('tower-plan-floor')?.addEventListener('input', e => {
+  const f = parseInt(e.target.value, 10);
+  const vIn = document.getElementById('tower-plan-val');
+  if (f >= 1 && f <= 160 && vIn) {
+    vIn.value = (58.41 + (f - 100) * 0.67).toFixed(2);
+  }
+  renderTowerPlanner();
+});
+['tower-plan-val', 'tower-plan-acc', 'tower-plan-budget'].forEach(id => {
+  document.getElementById(id)?.addEventListener('input', () => renderTowerPlanner());
+});
 
 // Boot
 ensureHistorySnapshots();

@@ -2,6 +2,7 @@
 // Endpoints:
 //   GET  /api/maniafarmer          -> Cached proxy to https://maniafarmer.com/api/atlas
 //   GET  /api/titles-sync          -> Cached proxy to https://catboy.best/api/v2/search (4K/7K Ranked+Loved)
+//   POST /api/tower-lookup         -> Cached 4K beatmap metadata lookup (LN%, length, BPM, SR) via catboy.best
 //   GET  /api/cloud/status         -> Check whether D1 binding `DB` is configured
 //   GET  /api/players              -> Public roster of cloud player IDs (no PINs/secrets)
 //   GET  /api/player/:id           -> Public read of player state + pending chronologically sorted ingest queue
@@ -966,6 +967,165 @@ async function handleTitlesSync() {
   }
 }
 
+function normStr(s) {
+  return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+async function fetchCatboySet(setId) {
+  const sid = parseInt(setId, 10);
+  if (!sid || sid <= 0) return null;
+  try {
+    const resp = await fetch(`https://catboy.best/api/v2/s/${sid}`, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 ManiaToolkitPlanner/1.0',
+        'Accept': 'application/json'
+      },
+      cf: { cacheTtl: 86400, cacheEverything: true }
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    return (data && Array.isArray(data.beatmaps)) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+async function searchCatboySets(query) {
+  const q = String(query || '').trim().slice(0, 80);
+  if (!q) return [];
+  try {
+    const url = `https://catboy.best/api/v2/search?q=${encodeURIComponent(q)}&mode=3&amount=8`;
+    const resp = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 ManiaToolkitPlanner/1.0',
+        'Accept': 'application/json'
+      },
+      cf: { cacheTtl: 3600, cacheEverything: true }
+    });
+    if (!resp.ok) return [];
+    const arr = await resp.json();
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function pickBest4KBeatmap(sets, item) {
+  const targetVer = normStr(item.version);
+  const targetTitle = normStr(item.title);
+  const targetArtist = normStr(item.artist);
+  const targetNotes = Number(item.notes) || 0;
+  const targetOd = Number(item.od) || 0;
+  let best = null;
+  let bestScore = -1e9;
+
+  for (const s of sets) {
+    if (!s || !Array.isArray(s.beatmaps)) continue;
+    const sTitle = normStr(s.title);
+    const sArtist = normStr(s.artist);
+    for (const bm of s.beatmaps) {
+      if (Number(bm.mode_int) !== 3) continue;
+      if (Math.round(Number(bm.cs)) !== 4) continue;
+      let sc = 0;
+      const ver = normStr(bm.version);
+      if (targetVer && ver === targetVer) sc += 120;
+      else if (targetVer && (ver.includes(targetVer) || targetVer.includes(ver))) sc += 55;
+
+      if (targetTitle && sTitle === targetTitle) sc += 25;
+      else if (targetTitle && (sTitle.includes(targetTitle) || targetTitle.includes(sTitle))) sc += 12;
+
+      if (targetArtist && (sArtist.includes(targetArtist) || targetArtist.includes(sArtist))) sc += 15;
+
+      const circles = Number(bm.count_circles ?? bm.circles ?? 0);
+      const sliders = Number(bm.count_sliders ?? bm.sliders ?? 0);
+      const tot = circles + sliders;
+      if (targetNotes > 0 && tot > 0) {
+        const diff = Math.abs(tot - targetNotes);
+        if (diff === 0) sc += 100;
+        else if (diff <= 5) sc += 82;
+        else if (diff <= 30) sc += 52;
+        else if (diff <= 120) sc += 20;
+        else sc -= Math.min(45, diff / 45);
+      }
+
+      const bmOd = Number(bm.accuracy ?? bm.od ?? 0);
+      if (targetOd > 0 && bmOd > 0) {
+        const odDiff = Math.abs(bmOd - targetOd);
+        if (odDiff <= 0.11) sc += 30;
+        else if (odDiff <= 0.5) sc += 10;
+        else sc -= Math.min(20, odDiff * 8);
+      }
+
+      if (sc > bestScore) {
+        bestScore = sc;
+        const lenSec = Number(bm.hit_length || bm.total_length || 0);
+        const totalLen = Number(bm.total_length || bm.hit_length || 0);
+        const lnPct = tot > 0 ? Math.round((sliders * 100) / tot) : null;
+        const nps = (tot > 0 && lenSec > 0) ? Math.round((tot / lenSec) * 10) / 10 : null;
+        best = {
+          found: true,
+          score: Math.round(sc),
+          bid: Number(bm.id) || 0,
+          setId: Number(s.id || bm.beatmapset_id) || 0,
+          artist: String(s.artist || ''),
+          title: String(s.title || ''),
+          version: String(bm.version || ''),
+          circles,
+          sliders,
+          totalObjects: tot,
+          lnPct,
+          lenSec,
+          totalLen,
+          bpm: Number(bm.bpm || s.bpm || 0),
+          od: bmOd,
+          offSr: Number(bm.difficulty_rating || 0),
+          nps
+        };
+      }
+    }
+  }
+  return (best && bestScore >= 60) ? best : { found: false };
+}
+
+async function handleTowerLookup(request) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResp({ ok: false, error: 'Invalid JSON' }, 400);
+  }
+  const items = Array.isArray(body?.items) ? body.items.slice(0, 15) : [];
+  if (!items.length) return jsonResp({ ok: true, results: [] });
+
+  const setCache = new Map();
+  const getSet = async (sid) => {
+    const k = String(sid);
+    if (setCache.has(k)) return setCache.get(k);
+    const p = fetchCatboySet(sid);
+    setCache.set(k, p);
+    return p;
+  };
+
+  const results = await Promise.all(items.map(async (item) => {
+    const sids = Array.isArray(item?.setIds) ? item.setIds.slice(0, 4) : [];
+    const fetchedSets = (await Promise.all(sids.map(getSet))).filter(Boolean);
+    let picked = pickBest4KBeatmap(fetchedSets, item || {});
+    if (!picked.found || picked.score < 140) {
+      const q = item?.title || `${item?.artist || ''} ${item?.title || ''}`.trim();
+      const searched = await searchCatboySets(q);
+      const picked2 = pickBest4KBeatmap([...fetchedSets, ...searched], item || {});
+      if (picked2.found && (!picked.found || picked2.score > picked.score)) {
+        picked = picked2;
+      }
+    }
+    return picked;
+  }));
+
+  return jsonResp({ ok: true, results }, 200, {
+    'Cache-Control': 'no-store'
+  });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -977,6 +1137,7 @@ export default {
       }
       if (pathname === '/api/maniafarmer' && request.method === 'GET') return handleManiaFarmer(request);
       if (pathname === '/api/titles-sync' && request.method === 'GET') return handleTitlesSync();
+      if (pathname === '/api/tower-lookup' && request.method === 'POST') return handleTowerLookup(request);
       if (pathname === '/api/cloud/status' && request.method === 'GET') return handleCloudStatus(env);
       if (pathname === '/api/players' && request.method === 'GET') return handleListPlayers(env);
       if (pathname === '/api/shared-maps' && request.method === 'GET') return handleSharedMaps(env);
