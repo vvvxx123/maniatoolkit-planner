@@ -5727,6 +5727,17 @@ function normTowerStr(s) {
   return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
+function calcTowerFloorVal(floor, maxFloor = 160) {
+  const f = Math.max(1, Math.min(maxFloor, Number(floor) || 1));
+  const denom = Math.max(1, (Number(maxFloor) || 160) - 1);
+  return Math.round((1.0 + 99.0 * Math.pow((f - 1) / denom, 1.15)) * 100) / 100;
+}
+
+function calcTowerFloorReward(floor) {
+  const f = Math.max(1, Math.floor(Number(floor) || 1));
+  return Math.ceil(f / 10);
+}
+
 function escTowerHtml(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
@@ -5803,14 +5814,15 @@ function parseTowerPrompts(rawText) {
     }
     if (options.length) {
       const floorNum = fMatch ? parseInt(fMatch[1], 10) : null;
-      const fallbackVal = floorNum != null ? Math.round((58.41 + (floorNum - 100) * 0.67) * 100) / 100 : 58.41;
+      const maxF = fMatch ? parseInt(fMatch[2], 10) : 160;
+      const fallbackVal = floorNum != null ? calcTowerFloorVal(floorNum, maxF) : 58.41;
       floors.push({
         floor: floorNum,
-        maxFloor: fMatch ? parseInt(fMatch[2], 10) : 160,
+        maxFloor: maxF,
         targetVal: valMatch ? parseFloat(valMatch[1]) : fallbackVal,
         targetAcc: accMatch ? parseFloat(accMatch[1]) : 98.0,
         forceV2,
-        rewardTP: rewMatch ? parseInt(rewMatch[1], 10) : null,
+        rewardTP: rewMatch ? parseInt(rewMatch[1], 10) : (floorNum != null ? calcTowerFloorReward(floorNum) : null),
         checkpoint: cpMatch ? parseInt(cpMatch[1], 10) : null,
         options
       });
@@ -6234,7 +6246,8 @@ function renderTowerPlanner() {
   const box = document.getElementById('tower-plan-box');
   if (!box) return;
   const floorNum = Math.max(1, Math.min(160, parseInt(document.getElementById('tower-plan-floor')?.value, 10) || 105));
-  const targetVal = Math.max(10, parseFloat(document.getElementById('tower-plan-val')?.value) || (58.41 + (floorNum - 100) * 0.67));
+  const targetVal = Math.max(1.0, parseFloat(document.getElementById('tower-plan-val')?.value) || calcTowerFloorVal(floorNum, 160));
+  const floorReward = calcTowerFloorReward(floorNum);
   const targetAcc = Math.max(80, Math.min(99.9, parseFloat(document.getElementById('tower-plan-acc')?.value) || 98.0));
   const dailyInfo = getDailyTPIncome();
   const budgetEl = document.getElementById('tower-plan-budget');
@@ -6323,9 +6336,9 @@ function renderTowerPlanner() {
       return `<span class="tw-chip good"><b>${k}</b> ${u.from}→${u.to}（${u.cost} TP${disc.pct > 6 ? ' 🏷️-' + disc.pct + '%' : ''}）</span>`;
     }).join('');
     planHtml = `<div class="note" style="border-left-color:var(--green);background:rgba(16,185,129,.1);margin-bottom:10px;">
-      <b>🎯 投入 ${spent} / ${budget} TP 最穩爬塔加點路線（第 ${floorNum} 層，目標難度 ${targetVal.toFixed(2)}）：</b>
+      <b>🎯 投入 ${spent} / ${budget} TP 最穩爬塔加點路線（第 ${floorNum} 層，目標難度 ${targetVal.toFixed(2)}，首通 +${floorReward} TP）：</b>
       <div class="tw-chips" style="margin-top:6px;">${stepBadges}</div>
-      ${missedDisc > 0 ? `<div style="margin-top:6px;font-size:12px;color:var(--muted);">💡 其中點了未裝備雙軸打折的軸，少省的折扣僅約 <b style="color:var(--gold);">${missedDisc} TP</b>；推過幾層拿首通獎勵（+10~12 TP／層）即可立刻回本並解鎖更高層數！</div>` : ''}
+      ${missedDisc > 0 ? `<div style="margin-top:6px;font-size:12px;color:var(--muted);">💡 其中點了未裝備雙軸打折的軸，少省的折扣僅約 <b style="color:var(--gold);">${missedDisc} TP</b>；推過 ${Math.ceil(missedDisc / Math.max(1, floorReward))} 層拿首通獎勵（+${floorReward} TP／層）即可立刻回本並解鎖更高層數！</div>` : ''}
     </div>`;
   } else {
     planHtml = `<div class="note" style="margin-bottom:10px;">輸入預計投入的 TP（例如明天獲得的 <b>150 TP</b>），即可立即算出最能消滅翻車短板的加點順序。</div>`;
@@ -6381,7 +6394,7 @@ document.getElementById('tower-plan-floor')?.addEventListener('input', e => {
   const f = parseInt(e.target.value, 10);
   const vIn = document.getElementById('tower-plan-val');
   if (f >= 1 && f <= 160 && vIn) {
-    vIn.value = (58.41 + (f - 100) * 0.67).toFixed(2);
+    vIn.value = calcTowerFloorVal(f, 160).toFixed(2);
   }
   renderTowerPlanner();
 });
