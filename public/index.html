@@ -395,12 +395,10 @@
       <div class="flex-row" style="margin-bottom:12px;">
         <input type="text" id="f-search" placeholder="搜尋曲名 / 難度 / ID..." style="width:240px;" />
         <select id="f-status">
-          <option value="ALL">全部狀態（不含已封頂）</option>
+          <option value="ALL">全部狀態</option>
           <option value="UNPLAYED">尚未刷過（新圖優先）</option>
           <option value="IMPROVABLE">預估可超越現有 PB</option>
           <option value="PLAYED">已刷過紀錄</option>
-          <option value="CAPPED">只看已封頂（可解除）</option>
-          <option value="ALL_INC">全部（含已封頂）</option>
         </select>
         <span id="filter-count" style="font-size:12px;color:var(--muted);"></span>
       </div>
@@ -2596,7 +2594,7 @@ function buildHRVirtualMaps(baseMaps) {
   const out = [];
   for (let i = 0; i < baseMaps.length; i++) {
     const m = baseMaps[i];
-    if (m.capped || m.ranked === false || (Number(m.off) || 0) < 6.5) continue;
+    if (m.ranked === false || (Number(m.off) || 0) < 6.5) continue;
     const hrMod = toHRVariantMod(m.mod);
     if (!hrMod) continue;
     const k = `${m.bid}|${canonMod(hrMod)}`;
@@ -2611,7 +2609,7 @@ function recommendTalentsForPP(maxSlots = 2, isTenPull = false) {
   const key = `${maxSlots}|${isTenPull ? 1 : 0}`;
   if (_ppTalentCache.has(key)) return _ppTalentCache.get(key);
   // Pick diverse Top-20 candidate Ranked maps (top overall + DT + HR virtual + Shortburst + HT so Surgeon/Overclock get fair eval)
-  const validMaps = state.maps.filter(m => !m.capped && m.ranked !== false);
+  const validMaps = state.maps.filter(m => m.ranked !== false);
   const hrVirtuals = buildHRVirtualMaps(state.maps).map(x => x.m);
   const scoredBase = [...validMaps, ...hrVirtuals].map(m => ({ m, p: predictMap(m, isTenPull) }));
   scoredBase.sort((a, b) => b.p.pp - a.p.pp);
@@ -2948,7 +2946,7 @@ function renderMapsTable() {
   const bpProfile = buildBPProfile();
 
   const entries = state.maps.map((m, idx) => ({ m, idx, isVirtualHR: false }));
-  if (showHR && fStat !== 'PLAYED' && fStat !== 'CAPPED') {
+  if (showHR && fStat !== 'PLAYED') {
     entries.push(...buildHRVirtualMaps(state.maps));
   }
 
@@ -2960,11 +2958,9 @@ function renderMapsTable() {
   });
 
   if (q) rows = rows.filter(r => r.m.title.toLowerCase().includes(q) || String(r.m.bid).includes(q) || String(r.m.mod).toLowerCase().includes(q));
-  if (fStat === 'ALL') rows = rows.filter(r => !r.m.capped);
-  else if (fStat === 'UNPLAYED') rows = rows.filter(r => r.m.pbPP == null && !r.m.capped);
-  else if (fStat === 'PLAYED') rows = rows.filter(r => r.m.pbPP != null && !r.m.capped);
-  else if (fStat === 'IMPROVABLE') rows = rows.filter(r => !r.m.capped && (r.isVirtualHR ? r.wgain >= 1.0 : (r.m.pbPP == null || r.p.pp > r.m.pbPP + 10)));
-  else if (fStat === 'CAPPED') rows = rows.filter(r => !!r.m.capped);
+  if (fStat === 'UNPLAYED') rows = rows.filter(r => r.m.pbPP == null);
+  else if (fStat === 'PLAYED') rows = rows.filter(r => r.m.pbPP != null);
+  else if (fStat === 'IMPROVABLE') rows = rows.filter(r => r.isVirtualHR ? r.wgain >= 1.0 : (r.m.pbPP == null || r.p.pp > r.m.pbPP + 10));
 
   // Always sort by highest weighted total PP gain first, then highest predicted single PP
   rows.sort((a, b) => b.wgain - a.wgain || b.p.pp - a.p.pp);
@@ -2988,7 +2984,7 @@ function renderMapsTable() {
       ? `<span class="gain-pos">+${wgain.toFixed(1)} 總PP</span><div style="font-size:11px;color:var(--muted);">${m.pbPP == null ? (otherModPB ? '跨Mod反超' : '新進榜') : `單曲 ${gain>=0?'+':''}${gain.toFixed(0)}`}</div>`
       : `<span class="gain-neg">+${wgain.toFixed(1)}</span><div style="font-size:11px;color:var(--muted);">${m.pbPP == null ? '低於尾端' : `單曲 ${gain>=0?'+':''}${gain.toFixed(0)}`}</div>`;
     return `
-      <tr class="${m.capped ? 'is-capped' : ''}">
+      <tr>
         <td>
           <a href="${url}" target="_blank" style="font-weight:600;">${m.title}</a>
           <div style="font-size:11px;color:var(--muted);">${hasRealId ? `ID: ${m.bid}` : '無連結（點擊自動搜尋）'}${isVirtualHR ? ' <span class="badge b-gamba" style="font-size:10px;padding:1px 5px;">+HR推算</span>' : ''}</div>
@@ -3017,7 +3013,6 @@ function renderMapsTable() {
         <td class="num">
           ${hasRealId ? `<button class="btn sm sec" data-copy="${cmd.replace(/"/g,'&quot;')}" title="複製這張圖的遊玩指令">指令</button>` : ''}
           <button class="btn sm sec" data-copy="${url}" title="${hasRealId ? '複製譜面連結' : '複製搜尋連結'}">${hasRealId ? '連結' : '搜尋'}</button>
-          ${!isVirtualHR ? `<button class="btn sm sec ${m.capped ? 'capped-on' : ''}" data-capmap="${idx}" title="${m.capped ? '解除封頂' : '標記已封頂隱藏'}">${m.capped ? '已封' : '封頂'}</button>` : ''}
         </td>
       </tr>
     `;
@@ -3984,16 +3979,6 @@ document.getElementById('maps-tbody').addEventListener('click', e => {
     navigator.clipboard?.writeText(cp).then(() => showToast('已複製：' + cp)).catch(() => {
       prompt('請手動複製：', cp);
     });
-    return;
-  }
-  const cap = e.target.dataset.capmap;
-  if (cap != null) {
-    const m = state.maps[parseInt(cap, 10)];
-    if (m) {
-      m.capped = !m.capped;
-      renderAll();
-      showToast(m.capped ? '已標記封頂並從預設清單隱藏' : '已解除封頂標記');
-    }
     return;
   }
 });
