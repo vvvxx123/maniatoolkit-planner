@@ -400,6 +400,10 @@
           <option value="IMPROVABLE">預估可超越現有 PB</option>
           <option value="PLAYED">已刷過紀錄</option>
         </select>
+        <select id="f-sort">
+          <option value="WGAIN">排序：淨增總 PP（高→低）</option>
+          <option value="PP">排序：預估 PP（高→低）</option>
+        </select>
         <span id="filter-count" style="font-size:12px;color:var(--muted);"></span>
       </div>
       <div id="fetch-status" class="note" style="display:none;margin-bottom:10px;"></div>
@@ -2997,8 +3001,12 @@ function renderMapsTable() {
   else if (fStat === 'PLAYED') rows = rows.filter(r => r.m.pbPP != null);
   else if (fStat === 'IMPROVABLE') rows = rows.filter(r => r.isVirtualHR ? r.wgain >= 1.0 : (r.m.pbPP == null || r.p.pp > r.m.pbPP + 10));
 
-  // Always sort by highest weighted total PP gain first, then highest predicted single PP
-  rows.sort((a, b) => b.wgain - a.wgain || b.p.pp - a.p.pp);
+  const fSort = document.getElementById('f-sort')?.value || 'WGAIN';
+  if (fSort === 'PP') {
+    rows.sort((a, b) => b.p.pp - a.p.pp || b.wgain - a.wgain);
+  } else {
+    rows.sort((a, b) => b.wgain - a.wgain || b.p.pp - a.p.pp);
+  }
 
   const hrCnt = rows.filter(r => r.isVirtualHR).length;
   document.getElementById('filter-count').textContent = `顯示 ${rows.length} 筆（實圖庫 ${state.maps.length} 張${hrCnt ? ` ＋ HR推算 ${hrCnt} 筆` : ''}）`;
@@ -4013,7 +4021,7 @@ document.getElementById('talents-box').addEventListener('change', e => {
 });
 
 // Map filters & actions
-['f-search', 'f-status', 'chk-10pull', 'chk-hr-variants'].forEach(id => {
+['f-search', 'f-status', 'f-sort', 'chk-10pull', 'chk-hr-variants'].forEach(id => {
   document.getElementById(id).addEventListener('input', renderMapsTable);
   document.getElementById(id).addEventListener('change', renderMapsTable);
 });
