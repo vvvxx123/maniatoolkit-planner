@@ -5136,7 +5136,7 @@ const ACHIEVEMENTS = [
   { id:'symmetric', cat:'秘聞逸事', name:'對稱美學', flavor:'九道軸線皆歸於雙數，且整體份量跨過某道對稱門檻。', cond:'九軸全為偶數且總等級達門檻' },
   { id:'broke_god', cat:'秘聞逸事', name:'身無分文', flavor:'口袋見底的那一刻，卻已把某件神兵供上了最高座。', cond:'條件推測：已有任一 4★ MAX 外設，且當下持有剛好 0 GP' },
   { id:'midnight_fc', cat:'秘聞逸事', name:'子時斷電', flavor:'換日鐘聲剛落的瞬間，零失誤地替新的一天揭幕。', cond:'條件推測：00:00 剛換日時打出 0 Miss' },
-  { id:'comeback', cat:'秘聞逸事', name:'逆轉劇本', flavor:'把曾經吞下的苦果遠遠拋在身後，讓天平徹底傾斜。', cond:'條件推測：同張圖新成績較舊紀錄大幅反超（如 +10%~20% 準度或 +200pp+）' }
+  { id:'comeback', cat:'秘聞逸事', name:'逆轉劇本', flavor:'把曾經吞下的苦果遠遠拋在身後，讓天平徹底傾斜。', cond:'條件推測：非同步 Bo3 對決 0-1 落後讓一追二逆轉勝（已實測同張 Ranked 圖同 Mod +25.3% / +727 pp 未觸發）' }
 ];
 
 function evaluateAchievement(a) {
@@ -5406,9 +5406,8 @@ function evaluateAchievement(a) {
     }
     case 'comeback':
       return {
-        feas:'NOW',
-        msg:'實測非 Ranked 圖（+28% / +338pp）未觸發，代表應限定「Ranked 圖」！找一張你曾打爆掉的 Ranked 圖（如低分／低準度紀錄），改開 ht v2 或 nm 打出高準度大幅反超！',
-        cmd:`${state.cmdPrefix} 4610729 HT V2`
+        feas:'SOON',
+        msg:'已實測同張 Ranked 圖同 Mod 從 73.03% (0 pp) 暴衝到 98.35% (+727 pp) 仍未觸發，可確定非單曲反超！依原文「吞下苦果、讓天平徹底傾斜」，極高機率是「非同步 Bo3 對決先輸第 1 局（0-1 落後）後連拿 2 局 2-1 讓一追二逆轉勝」。'
       };
     default:
       return { feas:'SOON', msg:'依條件逐步累積即可解鎖。' };
