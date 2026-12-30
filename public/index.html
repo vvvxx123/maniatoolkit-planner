@@ -406,6 +406,7 @@
         </select>
         <span id="filter-count" style="font-size:12px;color:var(--muted);"></span>
       </div>
+      <div id="maps-expected-pp" class="note" style="margin-bottom:10px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;"></div>
       <div id="fetch-status" class="note" style="display:none;margin-bottom:10px;"></div>
       <div class="tbl-wrap">
         <table>
@@ -2131,6 +2132,43 @@ function calcWeightedNetGain(bid, newPP, bpProfile) {
   return Math.max(0, newTotal - bp.baseTotal);
 }
 
+function calcExpectedTotalPP(scoredRows, bpProfile) {
+  const bp = bpProfile || buildBPProfile();
+  // Keep best predicted PP per unique Ranked beatmap ID (osu!mania counts 1 best score per bid)
+  const bestPredByBid = new Map();
+  for (const r of scoredRows) {
+    if (!r || !r.m || r.m.ranked === false) continue;
+    const pp = Number(r.p?.pp) || 0;
+    if (pp <= 0) continue;
+    const bid = String(r.m.bid);
+    const prev = bestPredByBid.get(bid);
+    if (prev == null || pp > prev) bestPredByBid.set(bid, pp);
+  }
+  const nextList = [...bp.fullPPs];
+  let improveCount = 0;
+  for (const [bid, predPP] of bestPredByBid.entries()) {
+    const prev = bp.bestByBid.get(bid);
+    if (prev && predPP <= prev.pp) continue;
+    if (prev) {
+      const idx = nextList.findIndex(v => Math.abs(v - prev.pp) < 1e-6);
+      if (idx >= 0) nextList[idx] = predPP;
+      else nextList.push(predPP);
+    } else {
+      nextList.push(predPP);
+    }
+    improveCount++;
+  }
+  nextList.sort((a, b) => b - a);
+  let expectedTotal = 0;
+  const limit = Math.min(100, nextList.length);
+  for (let i = 0; i < limit; i++) expectedTotal += nextList[i] * Math.pow(0.95, i);
+  const currentTotal = bp.baseTotal > 0 ? bp.baseTotal : (Number(state.totalPP) || 0);
+  const gain = Math.max(0, expectedTotal - currentTotal);
+  const top1 = nextList[0] || 0;
+  const top20 = nextList[19] || nextList[Math.max(0, limit - 1)] || 0;
+  return { expectedTotal, currentTotal, gain, improveCount, top1, top20 };
+}
+
 function estimateURandMA(mapObj, a320, gap) {
   const mod = (mapObj.mod || 'V2').toUpperCase();
   const isV2 = mod.includes('V2');
@@ -2998,16 +3036,33 @@ function renderMapsTable() {
   const bpProfile = buildBPProfile();
 
   const entries = state.maps.map((m, idx) => ({ m, idx, isVirtualHR: false }));
-  if (showHR && fStat !== 'PLAYED') {
+  if (showHR) {
     entries.push(...buildHRVirtualMaps(state.maps));
   }
 
-  let rows = entries.map(({ m, idx, isVirtualHR }) => {
+  const allScored = entries.map(({ m, idx, isVirtualHR }) => {
     const p = predictMap(m, tenPull);
     const gain = m.pbPP != null ? (p.pp - m.pbPP) : p.pp;
     const wgain = calcWeightedNetGain(m.bid, p.pp, bpProfile);
     return { m, idx, isVirtualHR, p, gain, wgain };
   });
+
+  const expEl = document.getElementById('maps-expected-pp');
+  if (expEl) {
+    const exp = calcExpectedTotalPP(allScored, bpProfile);
+    const modeTag = tenPull ? '10連上限' : '單場均值';
+    const hrTag = showHR ? '含 +HR/+DTHR' : '不含 HR';
+    const gainHtml = exp.gain >= 0.5
+      ? `<span style="color:var(--green);font-weight:700;">+${exp.gain.toFixed(1)} pp</span>`
+      : `<span style="color:var(--muted);">已接近現圖庫上限</span>`;
+    expEl.innerHTML = `
+      <span>🎯 <b>現階段期望總 PP</b>（${modeTag}｜${hrTag}）：<b style="color:var(--cyan);font-size:15px;">${exp.expectedTotal.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pp</b></span>
+      <span>較目前（${exp.currentTotal.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} pp）：${gainHtml}</span>
+      <span style="color:var(--muted);font-size:12px;">預估 BP1 <b>${exp.top1.toFixed(0)}</b> ｜ BP20 <b>${exp.top20.toFixed(0)}</b> ｜ 可提升圖 <b>${exp.improveCount}</b> 張</span>
+    `;
+  }
+
+  let rows = fStat === 'PLAYED' ? allScored.filter(r => !r.isVirtualHR) : [...allScored];
 
   if (q) rows = rows.filter(r => r.m.title.toLowerCase().includes(q) || String(r.m.bid).includes(q) || String(r.m.mod).toLowerCase().includes(q));
   if (fStat === 'UNPLAYED') rows = rows.filter(r => r.m.pbPP == null);
