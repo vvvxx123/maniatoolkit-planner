@@ -5129,7 +5129,7 @@ const ACHIEVEMENTS = [
   { id:'err_404', cat:'秘聞逸事', name:'查無此譜', flavor:'連伺服器都查無此譜的荒謬準度，像極了迷路的回音。', cond:'條件推測：結算準度剛好 40.40%（HTTP 404）' },
   { id:'palindrome', cat:'秘聞逸事', name:'鏡像迴文', flavor:'鏡面兩側映出相同的倒影，連小數點都不曾偏斜。', cond:'條件推測：準度或 PP 呈現迴文（如 94.49%）' },
   { id:'triple_pair', cat:'秘聞逸事', name:'幸運三連星', flavor:'三道光柱同時停在同一個雙數殘影，機率近乎荒唐。', cond:'條件推測：準度/判定三組重複偶數或 77.77%/88.88% 等' },
-  { id:'pure_white', cat:'秘聞逸事', name:'純彩無瑕', flavor:'褪去所有中間色與裂痕，只留最刺眼的純白與完走。', cond:'條件推測：高星/V2 下 0 個 200/100/50/Miss（僅留 320+300 完走，或全 320）' },
+  { id:'pure_white', cat:'秘聞逸事', name:'純彩無瑕', flavor:'褪去所有中間色與裂痕，只留最刺眼的純白與完走。', cond:'條件推測：中高星（如 ≥4★~5★）下 0 個 200/100/50/Miss，或全 320（實測 2.10★ Ranked +V2 486/133/0/0/0/0 未觸發）' },
   { id:'time_paradox', cat:'秘聞逸事', name:'時間悖論', flavor:'在互相矛盾的枷鎖下強行起舞，時間與判定同時扭曲。', cond:'條件推測：同時開 HT + HR + V2 等矛盾組合' },
   { id:'triple_luck', cat:'秘聞逸事', name:'三倍歐氣', flavor:'同一段短暫的連打裡，金光接連砸落了不只兩次。', cond:'條件推測：單次 10 連抽中「稀有大獎 ×3」以上' },
   { id:'clutch_pass', cat:'秘聞逸事', name:'壓線奇蹟', flavor:'不多也不少，像用尺量過般死死貼在檢定線的刀鋒上。', cond:'條件推測：剛好壓在段位門檻線上通關' },
@@ -5341,9 +5341,9 @@ function evaluateAchievement(a) {
       return { feas:'SOON', msg:'高機率是純隨機數字彩蛋（如三項判定同雙數或 88.88%），平常 10 連刷圖順便賭即可。' };
     case 'pure_white':
       return {
-        feas:'NOW',
-        msg:'實測 2% LN 純 Rice 圖 UR (96.8) 遠低於 89% LN 圖 (142.2)，且非 Ranked 不觸發成就；請挑「純 Rice（LN ≤ 5%）、Note 數少」的 3.5★~5★ Ranked 圖開 v2 賭 0 個 200/100/50/Miss！',
-        cmd:`${state.cmdPrefix} 5575808 V2 5`
+        feas:'SOON',
+        msg:'已實測 2.10★ Ranked +V2 打出 486/133/0/0/0/0 Miss 未觸發！推測需要更高星數（如 ≥4★~5★，例如 4★~5★ 純 Rice 短圖）才算「高星純彩」，或是條件要求連 300 都為 0（全 320）。建議改測 4.0★~5.0★ 純 Rice Ranked 圖，若打出 0/0/0/0 仍未跳即可確定需全 320！',
+        cmd:`${state.cmdPrefix} 5575808 V2`
       };
     case 'triple_luck':
       return hasTalent('hunter')
