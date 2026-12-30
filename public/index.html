@@ -1121,7 +1121,7 @@ function getDefaultState() {
 }
 
 const STORAGE_KEY = 'maniatoolkit_dashboard_pages_v1';
-const MODEL_VER = 22;
+const MODEL_VER = 23;
 let state = loadState();
 function isStatsAnchored(st = state) {
   if (!st || !st.stats) return false;
@@ -1501,6 +1501,40 @@ function dedupeState(st) {
       }
     }
     st.maps = cleanM;
+
+    // Heal missing LN% & length on newly played HR/DT/HT sibling mods from verified same-bid entries
+    const speedFactorOf = (modStr) => {
+      const u = String(modStr || '').toUpperCase();
+      return (u.includes('DT') || u.includes('NC')) ? 1.5 : (u.includes('HT') ? 0.75 : 1.0);
+    };
+    const refByBid = new Map();
+    for (const m of st.maps) {
+      if (!isValidNumericBid(m.bid)) continue;
+      const hasRealMeta = m.ln != null && (m.ln !== 50 || (m.len && m.len !== '3:00'));
+      if (hasRealMeta && !refByBid.has(String(m.bid))) refByBid.set(String(m.bid), m);
+    }
+    for (const m of st.maps) {
+      const ref = refByBid.get(String(m.bid));
+      if (!ref || ref === m) continue;
+      if (m.ln == null || (m.ln === 50 && ref.ln !== 50 && m.len === '3:00')) {
+        m.ln = ref.ln;
+        const baseSec = parseLenSec(ref.len) * speedFactorOf(ref.mod);
+        const adjSec = Math.max(30, Math.round(baseSec / speedFactorOf(m.mod)));
+        m.len = `${Math.floor(adjSec / 60)}:${String(adjSec % 60).padStart(2, '0')}`;
+      }
+    }
+    if (Array.isArray(st.history)) {
+      for (const h of st.history) {
+        const ref = refByBid.get(String(h.bid));
+        if (!ref) continue;
+        if (h.ln == null || (h.ln === 50 && ref.ln !== 50 && (!h.lenSec || h.lenSec === 180 || h.lenSec === 240))) {
+          h.ln = ref.ln;
+          const baseSec = parseLenSec(ref.len) * speedFactorOf(ref.mod);
+          h.lenSec = Math.max(30, Math.round(baseSec / speedFactorOf(h.mod)));
+          h.snapVer = 0;
+        }
+      }
+    }
   }
 
   // Always sync ALL ranked history records -> maps so no imported score can ever show as "未刷"
@@ -1797,10 +1831,10 @@ function rawPredictA320(mapObj, opts = {}) {
   if (a320 > accCeil - 0.015) {
     a320 = accCeil - 0.015 * Math.exp(-(a320 - (accCeil - 0.015)) / 0.015);
   }
-  // HR tight window MA ratio penalty (calibrated from SEV-26 / Executioner / Catharticus HR pairs)
+  // HR tight window MA ratio penalty (V23 calibrated on 13 anchored HR runs: ~1.30% base at ACC<=63, tightening near cliff gap>-5)
   if (isHR) {
     const accShield = Math.max(0.25, 1.0 - Math.max(0, eff.ACC - 63) / 38.0);
-    let hrAccDrop = 0.0145 * accShield;
+    let hrAccDrop = (0.0130 + Math.max(0, gap + 5.0) * 0.00030) * accShield;
     if (hasTalent('surgeon')) hrAccDrop *= 0.62;
     a320 -= hrAccDrop;
   }
@@ -3721,10 +3755,20 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
       }
     }
 
+    const sameBidRef = existing || state.maps.find(m =>
+      String(m.bid) === String(item.bid) && m.ln != null && (m.ln !== 50 || (m.len && m.len !== '3:00'))
+    );
+    const spdOf = (ms) => {
+      const u = String(ms || '').toUpperCase();
+      return (u.includes('DT') || u.includes('NC')) ? 1.5 : (u.includes('HT') ? 0.75 : 1.0);
+    };
     const looksRice = Array.isArray(item.core) && item.core.length > 0 && !item.core.includes('CRD') && !item.core.includes('REL');
     const estLenSec = item.notes > 300 ? Math.max(60, Math.min(900, Math.round(item.notes / 22))) : 240;
-    const itemLenSec = existing ? parseLenSec(existing.len) : estLenSec;
-    const itemLn = existing && existing.ln != null ? existing.ln : (looksRice ? 5 : 50);
+    const itemLenSec = existing
+      ? parseLenSec(existing.len)
+      : (sameBidRef ? Math.max(30, Math.round((parseLenSec(sameBidRef.len) * spdOf(sameBidRef.mod)) / spdOf(item.mod))) : estLenSec);
+    const itemLn = sameBidRef && sameBidRef.ln != null ? sameBidRef.ln : (looksRice ? 5 : 50);
+    const itemLenStr = `${Math.floor(itemLenSec / 60)}:${String(itemLenSec % 60).padStart(2, '0')}`;
     const snapRaw = calibSkip ? null : rawPredictA320({ sun: item.sun, mod: item.mod, lenSec: itemLenSec, ln: itemLn, core: item.core }).a320;
     state.history.unshift({
       bid: item.bid, title: item.title, mod: item.mod, off: item.off, sun: item.sun, val: item.val,
@@ -3760,7 +3804,7 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
       }
     } else {
       state.maps.unshift({
-        bid: item.bid, title: item.title, mod: item.mod, off: item.off, sun: item.sun, len: '3:00', ln: 50,
+        bid: item.bid, title: item.title, mod: item.mod, off: item.off, sun: item.sun, len: itemLenStr, ln: itemLn,
         core: item.core, notes: item.notes, pbPP: item.pp, pbAcc: item.acc
       });
       logs.push(`🆕 自動建檔新圖 <b>${item.title} (${item.mod})</b> → <b>${item.pp.toFixed(2)} pp</b> (${item.acc.toFixed(2)}%)`);
