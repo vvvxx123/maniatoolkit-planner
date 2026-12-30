@@ -1831,10 +1831,11 @@ function rawPredictA320(mapObj, opts = {}) {
   if (a320 > accCeil - 0.015) {
     a320 = accCeil - 0.015 * Math.exp(-(a320 - (accCeil - 0.015)) / 0.015);
   }
-  // HR tight window MA ratio penalty (V23 calibrated on 13 anchored HR runs: ~1.30% base at ACC<=63, tightening near cliff gap>-5)
+  // HR tight window MA ratio penalty (V23 A/B calibrated across gap=-24 Rice -0.89%, gap=-10 LN -1.15%, gap=-1.4 cliff -1.48%)
   if (isHR) {
     const accShield = Math.max(0.25, 1.0 - Math.max(0, eff.ACC - 63) / 38.0);
-    let hrAccDrop = (0.0130 + Math.max(0, gap + 5.0) * 0.00030) * accShield;
+    const rawHrBase = Math.max(0.0090, Math.min(0.0220, 0.0135 + (gap + 4.0) * 0.00025));
+    let hrAccDrop = rawHrBase * accShield;
     if (hasTalent('surgeon')) hrAccDrop *= 0.62;
     a320 -= hrAccDrop;
   }
