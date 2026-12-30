@@ -1120,12 +1120,13 @@ function getDefaultState() {
     maps: buildDefaultMaps(pbMaps),
     panelSnapshots: [],
     statUpdatedAt: {},
+    danHistory: [],
     history: []
   };
 }
 
 const STORAGE_KEY = 'maniatoolkit_dashboard_pages_v1';
-const MODEL_VER = 23;
+const MODEL_VER = 24;
 let state = loadState();
 function isStatsAnchored(st = state) {
   if (!st || !st.stats) return false;
@@ -1276,6 +1277,12 @@ function ensureHistorySnapshots() {
     if (h.snapStats && curRel >= 45 && Number(h.snapStats.REL) === 30 && Number(h.snapStats.CRD) >= 55) {
       h.snapStats.REL = curRel;
       h.snapVer = 0;
+    }
+    if (h.advice && h.advice !== '—' && (!h.adviceAxis || h.adviceLv == null)) {
+      const ax = typeof mapSkillName === 'function' ? mapSkillName(h.advice) : null;
+      const lvM = String(h.advice).match(/Lv\.(\d+)/i);
+      if (ax && !h.adviceAxis) h.adviceAxis = ax;
+      if (lvM && h.adviceLv == null) h.adviceLv = parseInt(lvM[1], 10);
     }
     if ((h.snapRawA320 == null || h.snapVer !== MODEL_VER) && h.sun) {
       const origS = state.stats, origP = state.periphs, origT = state.talents;
@@ -1622,6 +1629,7 @@ function mergeLoadedState(parsed) {
       let bestAcc = dd.bestAcc || 0;
       let lastAcc = dd.lastAcc;
       let passed = !!dd.passed;
+      let extraMeta = {};
       parsed.dans.forEach((x, idx) => {
         if (consumed.has(idx)) return;
         const match =
@@ -1633,9 +1641,12 @@ function mergeLoadedState(parsed) {
           if ((x.bestAcc || 0) > bestAcc) bestAcc = x.bestAcc;
           if (x.lastAcc != null) lastAcc = x.lastAcc;
           if (x.passed) passed = true;
+          for (const mk of ['lastAdvice', 'lastAdviceAxis', 'lastAdviceLv', 'lastUR', 'lastMA', 'lastVal', 'lastCounts', 'lastCalSource']) {
+            if (x[mk] != null) extraMeta[mk] = x[mk];
+          }
         }
       });
-      mergedDans.push({ ...dd, bestAcc, lastAcc, passed });
+      mergedDans.push({ ...dd, ...extraMeta, bestAcc, lastAcc, passed });
     }
     const obsoleteIds = new Set(['1855680', '1855682']);
     parsed.dans.forEach((pd, idx) => {
@@ -1646,6 +1657,7 @@ function mergeLoadedState(parsed) {
   }
   if (!Array.isArray(merged.unlockedAchs)) merged.unlockedAchs = [];
   if (!Array.isArray(merged.panelSnapshots)) merged.panelSnapshots = [];
+  if (!Array.isArray(merged.danHistory)) merged.danHistory = [];
   if (!merged.statUpdatedAt || typeof merged.statUpdatedAt !== 'object') merged.statUpdatedAt = {};
   dedupeState(merged);
   return merged;
@@ -1772,10 +1784,10 @@ function rawPredictA320(mapObj, opts = {}) {
   const eff = getEffectiveStats({ isV2, isDT, isHR, lenSec, lnPct, isTech: core.includes('TECH') }).withTalent;
 
   const cAvg = (eff[core[0]] + eff[core[1]]) / 2.0;
-  // V22 227-play multi-player calibrated weights (spanning balanced, non-Hexagon, and asymmetric 100/100/20-61 builds):
+  // V24 341-play multi-player calibrated weights (spanning balanced, non-Hexagon, and asymmetric 100/100/20-83 builds):
   // High-LN charts (>=30% LN) preserve intrinsic CRD/REL dominance even when display core lists JACK/TECH!
   const staW = lenSec <= 120 ? 0.06 : (lenSec >= 360 ? 0.16 : 0.11);
-  const wMap = { ACC: 0.08, TECH: 0.12, STA: staW, FOC: 0.04, CON: 0.04, SPD: 0, JACK: 0, CRD: 0, REL: 0 };
+  const wMap = { ACC: 0.08, TECH: 0.11, STA: staW, FOC: 0.04, CON: 0.04, SPD: 0, JACK: 0, CRD: 0, REL: 0 };
   const otherPlayW = lnPct >= 70 ? 0.024 : 0.04;
   const lnScaleW = Math.min(1.0, lnPct / 25.0);
   for (const gk of ['SPD', 'JACK', 'CRD', 'REL']) {
@@ -1785,7 +1797,7 @@ function rawPredictA320(mapObj, opts = {}) {
     }
   }
   if (lnPct >= 30) {
-    const lnFloorEach = 0.28 * Math.min(1.0, (lnPct - 25.0) / 55.0);
+    const lnFloorEach = 0.30 * Math.min(1.0, (lnPct - 25.0) / 55.0);
     if (!core.includes('CRD')) wMap.CRD = Math.max(wMap.CRD, lnFloorEach);
     if (!core.includes('REL')) wMap.REL = Math.max(wMap.REL, lnFloorEach);
   } else if (lnPct >= 25 && !core.includes('REL')) {
@@ -1805,10 +1817,10 @@ function rawPredictA320(mapObj, opts = {}) {
   const shortboardGap = Math.max(0, cAvg - minCore);
   effPower -= shortboardGap * (hasTalent('hex') ? 0.06 : 0.11);
 
-  // Gameplay-wide Rice-scaled extreme shortboard penalty (227-play V22 calibrated: ZERO impact when effPower - minPlay <= 23)
+  // Gameplay-wide Rice-scaled extreme shortboard penalty (V24 calibrated: ZERO impact when effPower - minPlay <= 23)
   const minPlay = Math.min(eff.ACC, eff.SPD, eff.STA, eff.JACK, eff.CRD, eff.REL, eff.TECH);
   const riceFrac = Math.max(0.0, Math.min(1.0, (100.0 - lnPct) / 100.0));
-  const extRate = 0.04 + 0.72 * riceFrac;
+  const extRate = 0.05 + 0.40 * riceFrac;
   const extremeShortPen = Math.max(0, (effPower - minPlay) - 23.0) * extRate * (hasTalent('hex') ? 0.72 : 1.0);
   effPower -= extremeShortPen;
   // Asymmetric core imbalance guard (Rice-scaled so high-LN JACK+CRD / TECH+JACK charts don't double-penalize!)
@@ -1817,35 +1829,36 @@ function rawPredictA320(mapObj, opts = {}) {
   // LN Wall hold-stamina & multi-finger pressure relief
   if (hasTalent('lnwall') && lnPct >= 30) effPower += 2.2;
 
+  // V24 smooth length & Full-LN density adjustments (short dense charts <=120s are harder +0.65, Full-LN >=80% smooth tax up to +2.2)
   let lenAdj = 0;
-  if (lenSec <= 120) lenAdj = -0.50 - (lnPct >= 65 ? 0.80 : 0.0);
-  else if (lenSec >= 480) lenAdj = hasTalent('marathon') ? 0.40 : 0.95;
-  else if (lenSec >= 300) lenAdj = hasTalent('marathon') ? 0.20 : 0.45;
-  if (isDT) lenAdj -= 0.25;
+  if (lenSec <= 120) lenAdj = 0.65;
+  else if (lenSec >= 480) lenAdj = hasTalent('marathon') ? 0.45 : 1.20;
+  else if (lenSec >= 300) lenAdj = hasTalent('marathon') ? 0.15 : 0.30;
+  if (lnPct >= 80) lenAdj += 2.2 * Math.min(1.0, (lnPct - 78.0) / 14.0);
 
   const val = calcVal(mapObj.sun, mod);
   const gap = val - effPower + lenAdj;
   const over = Math.max(0, gap - 1.0);
-  // 5-player calibrated (Hexagon + non-Hexagon, 3.0★–10.5★): smooth rational over-gap curve prevents gap>=15 crash
-  let a320 = 0.947 - 0.0038 * gap - (0.00018 * over * over) / (1.0 + over / 32.0);
+  // V24 341-play multi-player calibrated curve (eliminates balanced-player +0.7% bias & high-gap over-optimism)
+  let a320 = 0.945 - 0.0040 * gap - (0.00018 * over * over) / (1.0 + over / 40.0);
 
-  // Soft ceiling based on ACC (true-a320 calibrated on 10-run ACC=20 97.45% through ACC=68 98.5%)
-  const accSlope = eff.ACC < 63 ? 0.00010 : 0.00055;
-  const accCeil = Math.min(0.994, 0.978 + (eff.ACC - 63) * accSlope + (!isV2 ? 0.004 : 0) + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
+  // Soft ceiling based on ACC (V24 calibrated across ACC 20..80)
+  const accSlope = eff.ACC < 63 ? 0.00016 : 0.00045;
+  const accCeil = Math.min(0.994, 0.977 + (eff.ACC - 63) * accSlope + (!isV2 ? 0.004 : 0) + (hasTalent('v2judge') && isV2 ? 0.0010 : 0) + (hasTalent('accocd') ? 0.0012 : 0));
   if (a320 > accCeil - 0.015) {
     a320 = accCeil - 0.015 * Math.exp(-(a320 - (accCeil - 0.015)) / 0.015);
   }
-  // HR tight window MA ratio penalty (V23 A/B calibrated across gap=-24 Rice -0.89%, gap=-10 LN -1.15%, gap=-1.4 cliff -1.48%)
+  // HR tight window MA ratio penalty (V24 calibrated across 41 playable HR runs: mean -0.08%, MAE 0.61%)
   if (isHR) {
     const accShield = Math.max(0.25, 1.0 - Math.max(0, eff.ACC - 63) / 38.0);
-    const rawHrBase = Math.max(0.0090, Math.min(0.0220, 0.0135 + (gap + 4.0) * 0.00025));
+    const rawHrBase = Math.max(0.0085, Math.min(0.0200, 0.0120 + (gap + 4.0) * 0.00015));
     let hrAccDrop = rawHrBase * accShield;
     if (hasTalent('surgeon')) hrAccDrop *= 0.62;
     a320 -= hrAccDrop;
   }
   // Complete 19-talent mitigation & spread-reduction bonuses (hunter is pure 10-pull upside + GP, zero fake mean boost)
-  if (hasTalent('v2judge') && isV2) a320 += 0.0015;
-  if (hasTalent('accocd')) a320 += 0.0018;
+  if (hasTalent('v2judge') && isV2) a320 += 0.0010;
+  if (hasTalent('accocd')) a320 += 0.0012;
   if (hasTalent('shortburst') && lenSec <= 120) a320 += 0.0022;
   if (hasTalent('metro')) a320 += (core.includes('TECH') ? 0.0015 : 0.0028);
   if (hasTalent('reader') && (core.includes('TECH') || gap > 1.5)) a320 += (core.includes('TECH') ? 0.0032 : 0.0018);
@@ -1857,7 +1870,7 @@ function rawPredictA320(mapObj, opts = {}) {
   if (hasTalent('bigheart') && gap > 2.0) a320 += 0.0024;
   if (hasTalent('surgeon') && !isHR && (mapObj.od || 0) >= 8.5) a320 += 0.0022;
 
-  return { a320: Math.max(0.55, Math.min(0.997, a320)), val, effPower, gap };
+  return { a320: Math.max(0.59, Math.min(0.997, a320)), val, effPower, gap };
 }
 
 function getHistoryMeanA320(h) {
@@ -3493,11 +3506,23 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
       }
     }
     const bid = bidM ? bidM[1] : '';
-    const sunM = blk.match(/SunnySR\(([\d.]+)★\)/);
-    const sunny = sunM ? parseFloat(sunM[1]) : 7.5;
+    const sunM = blk.match(/SunnySR\(([\d.]+)★\)(?:\s*（估值\s*([\d.]+)）)?/);
+    const valOnlyM = !sunM ? blk.match(/難度校準來源[：:]\s*([^\n（(]+?)\s*（估值\s*([\d.]+)）/) : null;
+    const danVal = (sunM && sunM[2]) ? parseFloat(sunM[2]) : (valOnlyM ? parseFloat(valOnlyM[2]) : null);
+    const danCalSource = sunM ? 'SunnySR' : (valOnlyM ? valOnlyM[1].trim() : null);
+    const sunny = sunM ? parseFloat(sunM[1]) : (danVal != null ? +((danVal + 8.65) / 10.8).toFixed(2) : 7.5);
     const passed = /PASS|通過|挑戰成功|CLEAR/i.test(blk) && !/FAIL|挑戰失敗/i.test(blk);
     const coreM = blk.match(/核心吃重[：:]\s*([^\n•]+)/);
     const advM = blk.match(/建議補強[：:]\s*([^\n•]+)/);
+    const danMaUrM = blk.match(/MA\s*\/\s*模擬\s*UR[：:]\s*([\d.]+:1)\s*[｜|]\s*([\d.]+)\s*UR/);
+    const danCntM = blk.match(/(?:最佳判定|•\s*判定)[：:]\s*(\d+)\s*\/\s*(\d+)\s*\/\s*(\d+)\s*\/\s*(\d+)\s*\/\s*(\d+)\s*\/\s*(\d+)\s*Miss/i);
+    const danAdvice = advM ? advM[1].trim() : null;
+    const danAdviceAxis = danAdvice ? mapSkillName(danAdvice) : null;
+    const danAdviceLvM = danAdvice ? danAdvice.match(/Lv\.(\d+)/i) : null;
+    const danAdviceLv = danAdviceLvM ? parseInt(danAdviceLvM[1], 10) : null;
+    const danCounts = danCntM ? danCntM.slice(1, 7).map(Number) : null;
+    const danMA = danMaUrM ? danMaUrM[1] : null;
+    const danUR = danMaUrM ? parseFloat(danMaUrM[2]) : null;
     const core = [];
     if (coreM) {
       coreM[1].split(/[、,\/]/).forEach(part => {
@@ -3538,7 +3563,7 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
     } else {
       target.lastAcc = acc;
       if (bid) target.bid = bid;
-      if (sunM) target.sunny = sunny;
+      if (sunM || valOnlyM) target.sunny = sunny;
       if (thrM) target.targetAcc = targetAcc;
       if (core.length >= 2) target.core = core.slice(0, 2);
       if (passed) target.passed = true;
@@ -3547,9 +3572,38 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
         target.bestAcc = acc;
         logs.push(`🏆 更新段位 <b>${target.name}</b> 實測最高準度 → <b>${acc.toFixed(2)}%</b>${passed ? ' ✅ PASS！' : ''}`);
       } else {
-        logs.push(`🏆 已記錄段位 <b>${target.name}</b> 本次 <b>${acc.toFixed(2)}%</b>（保留最高 ${target.bestAcc.toFixed(2)}%${advM ? '｜瓶頸：' + advM[1].trim() : ''}）`);
+        logs.push(`🏆 已記錄段位 <b>${target.name}</b> 本次 <b>${acc.toFixed(2)}%</b>（保留最高 ${target.bestAcc.toFixed(2)}%${danAdvice ? '｜瓶頸：' + danAdvice : ''}）`);
       }
       updated++;
+    }
+    if (danAdvice) target.lastAdvice = danAdvice;
+    if (danAdviceAxis) target.lastAdviceAxis = danAdviceAxis;
+    if (danAdviceLv != null) target.lastAdviceLv = danAdviceLv;
+    if (danMA) target.lastMA = danMA;
+    if (danUR != null) target.lastUR = danUR;
+    if (danVal != null) target.lastVal = danVal;
+    if (danCalSource) target.lastCalSource = danCalSource;
+    if (danCounts) target.lastCounts = danCounts;
+    if (!Array.isArray(state.danHistory)) state.danHistory = [];
+    const danHistDup = state.danHistory.some(dh =>
+      dh.danId === target.id &&
+      Math.abs((dh.acc || 0) - acc) < 0.005 &&
+      (dh.ur == null || danUR == null || Math.abs(dh.ur - danUR) < 0.05) &&
+      (!msgTime || !dh.msgTime || Math.abs(dh.msgTime - msgTime) < 15000)
+    );
+    if (!danHistDup) {
+      state.danHistory.unshift({
+        danId: target.id, danName: target.name, bid: target.bid || bid,
+        sunny: target.sunny, val: danVal, calSource: danCalSource,
+        acc, targetAcc, passed, ma: danMA, ur: danUR, counts: danCounts,
+        core: core.length >= 2 ? core.slice(0, 2) : target.core,
+        advice: danAdvice || '—', adviceAxis: danAdviceAxis, adviceLv: danAdviceLv,
+        msgTime: msgTime > 0 ? msgTime : 0,
+        snapStats: isStatsAnchored() ? { ...state.stats } : null,
+        snapPeriphs: isStatsAnchored() ? { ...state.periphs } : null,
+        snapTalents: isStatsAnchored() ? [...state.talents] : null
+      });
+      if (state.danHistory.length > 150) state.danHistory = state.danHistory.slice(0, 150);
     }
   }
 
@@ -3591,8 +3645,10 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
     const maUrM = blk.match(/MA\s*\/\s*模擬\s*UR[：:]\s*([\d.]+:1)\s*[｜|]\s*([\d.]+)\s*UR/);
     const cntM = blk.match(/(?:最佳判定|•\s*判定)[：:]\s*(\d+)\s*\/\s*(\d+)\s*\/\s*(\d+)\s*\/\s*(\d+)\s*\/\s*(\d+)\s*\/\s*(\d+)\s*Miss/i);
     const sunM = blk.match(/SunnySR\(([\d.]+)★\)\s*（估值\s*([\d.]+)）/);
+    const valOnlyM = !sunM ? blk.match(/難度校準來源[：:]\s*([^\n（(]+?)\s*（估值\s*([\d.]+)）/) : null;
     const coreM = blk.match(/核心吃重[：:]\s*([^\n•]+)/);
     const advM = blk.match(/建議補強[：:]\s*([^\n•]+)/);
+    const noteM = blk.match(/準度[：:]\s*[\d.]+%\s*[（(]([^）)\n]+)[）)]/);
     const totM = blk.match(/總加權\s*([\d,]+\.\d+)\s*pp/);
     const gpM = blk.match(/持有\s*(\d+)\s*GP/);
     const remM = blk.match(/本小時剩餘次數[：:]\s*(\d+)\s*\/\s*\d+/);
@@ -3604,8 +3660,22 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
     const avgPP = avgPpM ? parseFloat(avgPpM[1]) : null;
     const runs = runsM ? parseInt(runsM[1], 10) : 1;
     const ppSeq = seqM ? seqM[1].split('/').map(x => parseFloat(x.trim())).filter(x => !isNaN(x)) : null;
-    const sun = sunM ? parseFloat(sunM[1]) : +(off - 0.5).toFixed(2);
-    const val = sunM ? parseFloat(sunM[2]) : +calcVal(sun, mod).toFixed(1);
+    let sun, val, calSource;
+    if (sunM) {
+      sun = parseFloat(sunM[1]);
+      val = parseFloat(sunM[2]);
+      calSource = 'SunnySR';
+    } else if (valOnlyM) {
+      val = parseFloat(valOnlyM[2]);
+      calSource = valOnlyM[1].trim();
+      const hrOff = mod.includes('HR') ? (hasTalent('surgeon') ? 1.5 : 3.5) : 0;
+      const dtOff = (mod.includes('DT') || mod.includes('NC')) && hasTalent('overclock') ? 2.0 : 0;
+      sun = +Math.max(0.5, (val - hrOff + dtOff + 8.65) / 10.8).toFixed(2);
+    } else {
+      sun = +(off - 0.5).toFixed(2);
+      val = +calcVal(sun, mod).toFixed(1);
+      calSource = 'fallback';
+    }
 
     // Resolve beatmap ID from URL, or trusted catalog (title + mod/SR), or fallback search key (never fake numeric!)
     const catalog = buildTrustedCatalog();
@@ -3631,14 +3701,19 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
     }
     while (core.length < 2) core.push(core.includes('CRD') ? 'REL' : 'CRD');
 
+    const adviceStr = advM ? advM[1].trim() : '—';
+    const adviceAxis = adviceStr !== '—' ? mapSkillName(adviceStr) : null;
+    const adviceLvMatch = adviceStr.match(/Lv\.(\d+)/i);
+    const adviceLv = adviceLvMatch ? parseInt(adviceLvMatch[1], 10) : null;
     parsedPlays.push({
-      bid, title, mod, off, sun, val, acc, avgAcc,
+      bid, title, mod, off, sun, val, calSource, acc, avgAcc,
       ranked: !isUnranked,
       status: statusLabel,
       ma: maUrM ? maUrM[1] : '—',
       ur: maUrM ? parseFloat(maUrM[2]) : null,
       pp, avgPP, runs, ppSeq, counts, notes, core: core.slice(0, 2),
-      advice: advM ? advM[1].trim() : '—',
+      advice: adviceStr, adviceAxis, adviceLv,
+      noteText: noteM ? noteM[1].trim() : null,
       blockTotalPP: totM ? parseFloat(totM[1].replace(/,/g, '')) : null,
       blockGP: gpM ? parseInt(gpM[1], 10) : null,
       blockRemTries: remM ? parseInt(remM[1], 10) : null,
@@ -3781,10 +3856,13 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
     const snapRaw = calibSkip ? null : rawPredictA320({ sun: item.sun, mod: item.mod, lenSec: itemLenSec, ln: itemLn, core: item.core }).a320;
     state.history.unshift({
       bid: item.bid, title: item.title, mod: item.mod, off: item.off, sun: item.sun, val: item.val,
+      calSource: item.calSource || null,
       ranked: item.ranked, status: item.status,
       acc: item.acc, avgAcc: item.avgAcc, ma: item.ma, ur: item.ur,
       pp: item.pp, avgPP: item.avgPP, runs: item.runs, ppSeq: item.ppSeq,
-      counts: item.counts, core: item.core, advice: item.advice,
+      counts: item.counts, core: item.core,
+      advice: item.advice, adviceAxis: item.adviceAxis || null, adviceLv: item.adviceLv ?? null,
+      noteText: item.noteText || null,
       lenSec: itemLenSec, ln: itemLn,
       msgTime: msgTime > 0 ? msgTime : 0,
       pendingAnchor: msgTime > 0 && calibSkip,

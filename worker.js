@@ -453,7 +453,7 @@ function mergeStateObjects(olderState, newerState) {
     base.maps = [...mMap.values()];
   }
 
-  // Merge dans (keep passed=true and highest bestAcc)
+  // Merge dans (keep passed=true, highest bestAcc, and latest bottleneck/UR metadata)
   const dansA = Array.isArray(a.dans) ? a.dans : [];
   const dansB = Array.isArray(b.dans) ? b.dans : [];
   if (dansA.length || dansB.length) {
@@ -464,6 +464,18 @@ function mergeStateObjects(olderState, newerState) {
       else dMap.set(d.id, { ...prev, ...d, passed: !!(prev.passed || d.passed), bestAcc: Math.max(Number(prev.bestAcc || 0), Number(d.bestAcc || 0)) });
     }
     base.dans = [...dMap.values()];
+  }
+
+  // Merge danHistory (dedupe by msgTime|danId|acc)
+  const dhA = Array.isArray(a.danHistory) ? a.danHistory : [];
+  const dhB = Array.isArray(b.danHistory) ? b.danHistory : [];
+  if (dhA.length || dhB.length) {
+    const dhMap = new Map();
+    for (const dh of [...dhA, ...dhB]) {
+      const key = `${dh.msgTime || 0}|${dh.danId || ''}|${dh.acc || 0}|${dh.ur || 0}`;
+      if (!dhMap.has(key)) dhMap.set(key, dh);
+    }
+    base.danHistory = [...dhMap.values()].slice(-150);
   }
 
   return base;
