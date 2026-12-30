@@ -286,9 +286,9 @@
   <!-- TABS -->
   <div class="tabs">
     <button class="tab-btn active" data-tab="profile">📊 面板＆外設＆天賦</button>
-    <button class="tab-btn" data-tab="maps">🗺️ 4K 高 Δ 圖庫 (<span id="map-count">0</span>)</button>
+    <button class="tab-btn" data-tab="maps">🗺️ 4K 刷分圖庫 (<span id="map-count">0</span>)</button>
     <button class="tab-btn" data-tab="import">📥 貼上 DC 結算（實時更新）</button>
-    <button class="tab-btn" data-tab="dan">🏆 段位模擬＆BP＆備份</button>
+    <button class="tab-btn" data-tab="dan">🏆 段位模擬＆備份</button>
     <button class="tab-btn" data-tab="tower">🗼 爬塔三選一</button>
     <button class="tab-btn" data-tab="ach">🏅 成就攻略 (<span id="ach-count">0/73</span>)</button>
     <button class="tab-btn" data-tab="quiz">🔤 開字母猜歌＆Wordle 機器人</button>
@@ -379,14 +379,17 @@
   <div id="tab-maps" class="panel">
     <div class="card">
       <h2>
-        <span>🗺️ 已驗證 Ranked 4K 高 Δ 刷分圖庫（依目前數值／天賦即時重算！）</span>
+        <span>🗺️ 已驗證 Ranked 4K 刷分圖庫（高 Δ ＋ 後期高星 ＋ HR/DT 即時重算！）</span>
         <span class="flex-row">
           <label style="font-size:12px;color:var(--muted);">複製指令前綴：</label>
           <input type="text" id="cmd-prefix" style="width:92px;padding:4px 7px;" placeholder="!play" />
           <label class="checkbox-pill" style="font-size:12px;">
             <input type="checkbox" id="chk-10pull" /> 顯示 10 連上限估值
           </label>
-          <button class="btn sm" id="btn-fetch-mf" title="一鍵透過雲端代理抓取最新 ManiaFarmer Ranked 4K 高 Δ 譜面">🔄 一鍵抓最新圖</button>
+          <label class="checkbox-pill" style="font-size:12px;" title="自動依現有圖庫推算 +HR / +DTHR（×1.08 PP）後期破千刷分方案">
+            <input type="checkbox" id="chk-hr-variants" checked /> 展開 +HR / +DTHR
+          </label>
+          <button class="btn sm" id="btn-fetch-mf" title="一鍵透過雲端代理抓取最新 ManiaFarmer Ranked 4K（高 Δ ＋ 全站高星 NM/DT）譜面">🔄 一鍵抓最新圖</button>
         </span>
       </h2>
       <div class="flex-row" style="margin-bottom:12px;">
@@ -496,14 +499,6 @@
           </label>
         </div>
       </div>
-    </div>
-
-    <div class="card">
-      <h2>
-        <span>🏅 目前已追蹤 Top BP 加權榜單（同譜面 ID 自動取最高分，0.95^(i-1) 加權）</span>
-        <span id="bp-meta" style="font-size:12px;color:var(--muted);"></span>
-      </h2>
-      <div id="bp-list" class="bp-grid"></div>
     </div>
   </div>
 
@@ -2176,13 +2171,16 @@ function predictMap(mapObj, isTenPull = false) {
   const ppHigh = calcExactPP(mapObj.off, a320High, notes, isHR);
   const delta = mapObj.off - mapObj.sun;
 
-  // Rating classification
+  // Dynamic rating classification (scales with player's own totalPP; no longer forces delta >= 0.75 for late-game High-SR / HR maps!)
+  const estTopAvg = (Number(state.totalPP) || 0) > 0 ? (Number(state.totalPP) / 19.5) : 550;
+  const t0PP = Math.max(615, estTopAvg * 1.05);
+  const t1PP = Math.max(540, estTopAvg * 0.88);
   let tier = 'T1', badge = 'b-t1', label = 'T1 穩刷';
   if (base.gap >= 8.5 || a320 < 0.905) { tier = 'BAD'; badge = 'b-bad'; label = '❌ 過難避雷'; }
   else if (base.gap >= 5.2 && !isTenPull) { tier = 'WARN'; badge = 'b-warn'; label = '⚠️ 懸崖警戒'; }
-  else if (pp >= 615 && delta >= 0.75) { tier = 'T0'; badge = 'b-t0'; label = '🔥 T0 必刷'; }
-  else if (isTenPull && pp >= 620) { tier = 'GAMBA'; badge = 'b-gamba'; label = '⚡ 10連衝榜'; }
-  else if (pp >= 540) { tier = 'T1'; badge = 'b-t1'; label = '✅ T1 穩刷'; }
+  else if (pp >= t0PP) { tier = 'T0'; badge = 'b-t0'; label = '🔥 T0 必刷'; }
+  else if (isTenPull && pp >= t0PP * 0.96) { tier = 'GAMBA'; badge = 'b-gamba'; label = '⚡ 10連衝榜'; }
+  else if (pp >= t1PP) { tier = 'T1'; badge = 'b-t1'; label = '✅ T1 穩刷'; }
   else { tier = 'LOW'; badge = 'b-warn'; label = '墊底偏低'; }
 
   return {
@@ -2581,12 +2579,41 @@ function recommendTalentsForDan(d, maxSlots = 2) {
   return res;
 }
 
+function toHRVariantMod(mod) {
+  const m = String(mod || 'V2').toUpperCase();
+  if (m.includes('HR') || m.includes('EZ')) return null;
+  if (m === 'NM') return 'HR';
+  if (m === 'V2') return 'HRV2';
+  if (m === 'DT' || m === 'NC') return 'DTHR';
+  if (m === 'DTV2' || m === 'NCV2') return 'DTHRV2';
+  if (m === 'HT') return 'HTHR';
+  if (m === 'HTV2') return 'HTHRV2';
+  return m.includes('V2') ? m.replace('V2', 'HRV2') : (m + 'HR');
+}
+
+function buildHRVirtualMaps(baseMaps) {
+  const existingKeys = new Set(baseMaps.map(m => `${m.bid}|${canonMod(m.mod)}`));
+  const out = [];
+  for (let i = 0; i < baseMaps.length; i++) {
+    const m = baseMaps[i];
+    if (m.capped || m.ranked === false || (Number(m.off) || 0) < 6.5) continue;
+    const hrMod = toHRVariantMod(m.mod);
+    if (!hrMod) continue;
+    const k = `${m.bid}|${canonMod(hrMod)}`;
+    if (existingKeys.has(k)) continue;
+    existingKeys.add(k);
+    out.push({ m: { ...m, mod: hrMod, pbPP: null, pbAcc: null, isVirtualHR: true }, idx: i, isVirtualHR: true });
+  }
+  return out;
+}
+
 function recommendTalentsForPP(maxSlots = 2, isTenPull = false) {
   const key = `${maxSlots}|${isTenPull ? 1 : 0}`;
   if (_ppTalentCache.has(key)) return _ppTalentCache.get(key);
-  // Pick diverse Top-16 candidate Ranked maps (top overall + top per Mod category so DT/HR/Shortburst get fair eval)
+  // Pick diverse Top-20 candidate Ranked maps (top overall + DT + HR virtual + Shortburst + HT so Surgeon/Overclock get fair eval)
   const validMaps = state.maps.filter(m => !m.capped && m.ranked !== false);
-  const scoredBase = validMaps.map(m => ({ m, p: predictMap(m, isTenPull) }));
+  const hrVirtuals = buildHRVirtualMaps(state.maps).map(x => x.m);
+  const scoredBase = [...validMaps, ...hrVirtuals].map(m => ({ m, p: predictMap(m, isTenPull) }));
   scoredBase.sort((a, b) => b.p.pp - a.p.pp);
   const pickMapSet = new Map();
   const addPool = (list, lim) => {
@@ -2598,6 +2625,7 @@ function recommendTalentsForPP(maxSlots = 2, isTenPull = false) {
   };
   addPool(scoredBase, 10);
   addPool(scoredBase.filter(x => String(x.m.mod).toUpperCase().includes('DT')), 4);
+  addPool(scoredBase.filter(x => String(x.m.mod).toUpperCase().includes('HR')), 4);
   addPool(scoredBase.filter(x => parseLenSec(x.m.len) <= 120), 3);
   addPool(scoredBase.filter(x => String(x.m.mod).toUpperCase().includes('HT')), 3);
   const pool = [...pickMapSet.values()];
@@ -2916,29 +2944,36 @@ function renderMapsTable() {
   const q = document.getElementById('f-search').value.trim().toLowerCase();
   const fStat = document.getElementById('f-status').value;
   const tenPull = document.getElementById('chk-10pull').checked;
+  const showHR = document.getElementById('chk-hr-variants')?.checked !== false;
   const bpProfile = buildBPProfile();
 
-  let rows = state.maps.map((m, idx) => {
+  const entries = state.maps.map((m, idx) => ({ m, idx, isVirtualHR: false }));
+  if (showHR && fStat !== 'PLAYED' && fStat !== 'CAPPED') {
+    entries.push(...buildHRVirtualMaps(state.maps));
+  }
+
+  let rows = entries.map(({ m, idx, isVirtualHR }) => {
     const p = predictMap(m, tenPull);
     const gain = m.pbPP != null ? (p.pp - m.pbPP) : p.pp;
     const wgain = calcWeightedNetGain(m.bid, p.pp, bpProfile);
-    return { m, idx, p, gain, wgain };
+    return { m, idx, isVirtualHR, p, gain, wgain };
   });
 
-  if (q) rows = rows.filter(r => r.m.title.toLowerCase().includes(q) || String(r.m.bid).includes(q));
+  if (q) rows = rows.filter(r => r.m.title.toLowerCase().includes(q) || String(r.m.bid).includes(q) || String(r.m.mod).toLowerCase().includes(q));
   if (fStat === 'ALL') rows = rows.filter(r => !r.m.capped);
   else if (fStat === 'UNPLAYED') rows = rows.filter(r => r.m.pbPP == null && !r.m.capped);
   else if (fStat === 'PLAYED') rows = rows.filter(r => r.m.pbPP != null && !r.m.capped);
-  else if (fStat === 'IMPROVABLE') rows = rows.filter(r => !r.m.capped && (r.m.pbPP == null || r.p.pp > r.m.pbPP + 10));
+  else if (fStat === 'IMPROVABLE') rows = rows.filter(r => !r.m.capped && (r.isVirtualHR ? r.wgain >= 1.0 : (r.m.pbPP == null || r.p.pp > r.m.pbPP + 10)));
   else if (fStat === 'CAPPED') rows = rows.filter(r => !!r.m.capped);
 
   // Always sort by highest weighted total PP gain first, then highest predicted single PP
   rows.sort((a, b) => b.wgain - a.wgain || b.p.pp - a.p.pp);
 
-  document.getElementById('filter-count').textContent = `顯示 ${rows.length} / ${state.maps.length} 張`;
+  const hrCnt = rows.filter(r => r.isVirtualHR).length;
+  document.getElementById('filter-count').textContent = `顯示 ${rows.length} 筆（實圖庫 ${state.maps.length} 張${hrCnt ? ` ＋ HR推算 ${hrCnt} 筆` : ''}）`;
 
   const tbody = document.getElementById('maps-tbody');
-  tbody.innerHTML = rows.map(({ m, idx, p, gain, wgain }) => {
+  tbody.innerHTML = rows.slice(0, 320).map(({ m, idx, isVirtualHR, p, gain, wgain }) => {
     const url = getBeatmapUrl(m.bid, m.title);
     const hasRealId = isValidNumericBid(m.bid);
     const modArgs = formatModArgs(m.mod);
@@ -2950,13 +2985,13 @@ function renderMapsTable() {
           ? `<span style="color:var(--muted);font-size:11.5px;">未刷此 Mod</span><br><span style="color:var(--gold);font-size:11px;">同圖PB ${otherModPB.pp.toFixed(1)} (+${otherModPB.mod})</span>`
           : `<span style="color:var(--muted);">未刷</span>`);
     const wgainHtml = wgain >= 1.0
-      ? `<span class="gain-pos">+${wgain.toFixed(1)} 總PP</span><div style="font-size:11px;color:var(--muted);">${m.pbPP == null ? '新進榜' : `單曲 ${gain>=0?'+':''}${gain.toFixed(0)}`}</div>`
+      ? `<span class="gain-pos">+${wgain.toFixed(1)} 總PP</span><div style="font-size:11px;color:var(--muted);">${m.pbPP == null ? (otherModPB ? '跨Mod反超' : '新進榜') : `單曲 ${gain>=0?'+':''}${gain.toFixed(0)}`}</div>`
       : `<span class="gain-neg">+${wgain.toFixed(1)}</span><div style="font-size:11px;color:var(--muted);">${m.pbPP == null ? '低於尾端' : `單曲 ${gain>=0?'+':''}${gain.toFixed(0)}`}</div>`;
     return `
       <tr class="${m.capped ? 'is-capped' : ''}">
         <td>
           <a href="${url}" target="_blank" style="font-weight:600;">${m.title}</a>
-          <div style="font-size:11px;color:var(--muted);">${hasRealId ? `ID: ${m.bid}` : '無連結（點擊自動搜尋）'}</div>
+          <div style="font-size:11px;color:var(--muted);">${hasRealId ? `ID: ${m.bid}` : '無連結（點擊自動搜尋）'}${isVirtualHR ? ' <span class="badge b-gamba" style="font-size:10px;padding:1px 5px;">+HR推算</span>' : ''}</div>
         </td>
         <td><span class="badge b-mod">${m.mod === 'NM' ? 'NM' : '+' + m.mod}</span></td>
         <td class="num">
@@ -2982,7 +3017,7 @@ function renderMapsTable() {
         <td class="num">
           ${hasRealId ? `<button class="btn sm sec" data-copy="${cmd.replace(/"/g,'&quot;')}" title="複製這張圖的遊玩指令">指令</button>` : ''}
           <button class="btn sm sec" data-copy="${url}" title="${hasRealId ? '複製譜面連結' : '複製搜尋連結'}">${hasRealId ? '連結' : '搜尋'}</button>
-          <button class="btn sm sec ${m.capped ? 'capped-on' : ''}" data-capmap="${idx}" title="${m.capped ? '解除封頂' : '標記已封頂隱藏'}">${m.capped ? '已封' : '封頂'}</button>
+          ${!isVirtualHR ? `<button class="btn sm sec ${m.capped ? 'capped-on' : ''}" data-capmap="${idx}" title="${m.capped ? '解除封頂' : '標記已封頂隱藏'}">${m.capped ? '已封' : '封頂'}</button>` : ''}
         </td>
       </tr>
     `;
@@ -3123,25 +3158,6 @@ function renderDanAndHistory() {
         </div>
         ${planHtml}
         ${stagesHtml}
-      </div>
-    `;
-  }).join('');
-
-  // Top BP weighted list (with folded rankedCount info from header)
-  const bp = buildBPProfile();
-  const rkInfo = state.rankedCount ? `（共已打 ${state.rankedCount} 張 Ranked 4K）` : '';
-  document.getElementById('bp-meta').textContent = `已追蹤 ${bp.tracked.length} 張不重複譜面${rkInfo} ｜ 加權 ${bp.trackedWeighted.toFixed(1)} pp ｜ 未登錄尾端均估 ~${bp.tailAvg.toFixed(0)} pp`;
-  document.getElementById('bp-list').innerHTML = bp.tracked.slice(0, 20).map((b, i) => {
-    const w = Math.pow(0.95, i);
-    const shortTitle = b.title.length > 24 ? b.title.slice(0, 23) + '…' : b.title;
-    return `
-      <div class="bp-chip">
-        <div>
-          <b style="color:var(--gold);">#${i + 1}</b>
-          <a href="${getBeatmapUrl(b.bid, b.title)}" target="_blank" title="${b.title}">${shortTitle}</a>
-          <div style="font-size:10.5px;color:var(--muted);">+${b.mod} ｜ 權重 ${(w*100).toFixed(0)}% (+${(b.pp*w).toFixed(1)})</div>
-        </div>
-        <b style="color:var(--cyan);white-space:nowrap;">${b.pp.toFixed(1)}</b>
       </div>
     `;
   }).join('');
@@ -3957,7 +3973,7 @@ document.getElementById('talents-box').addEventListener('change', e => {
 });
 
 // Map filters & actions
-['f-search', 'f-status', 'chk-10pull'].forEach(id => {
+['f-search', 'f-status', 'chk-10pull', 'chk-hr-variants'].forEach(id => {
   document.getElementById(id).addEventListener('input', renderMapsTable);
   document.getElementById(id).addEventListener('change', renderMapsTable);
 });
@@ -4128,13 +4144,15 @@ async function fetchLiveManiaFarmer() {
   btn.disabled = true;
   const origTxt = btn.textContent;
   btn.textContent = '⏳ 抓取中...';
-  box.innerHTML = '⏳ 正在向 <b>maniafarmer.com</b> 即時抓取最新 Ranked 4K 高 Δ 譜面（NM / DT / HT）...';
+  box.innerHTML = '⏳ 正在向 <b>maniafarmer.com</b> 即時抓取最新 Ranked 4K（高 Δ ＋ 全站高星 NM/DT，含純 Rice 與 LN）...';
 
   try {
     const queries = [
-      { mfMod: 'NM',   localMod: 'V2',   bands: '6,7,8,9,10,11', pages: 2 },
-      { mfMod: 'DTNC', localMod: 'DTV2', bands: '6,7,8,9,10,11', pages: 2 },
-      { mfMod: 'HT',   localMod: 'HTV2', bands: '5,6,7,8,9,10,11', pages: 1 }
+      { mfMod: 'NM',   localMod: 'V2',   bands: '6,7,8,9,10,11', sort: 'delta',    pages: 2 },
+      { mfMod: 'DTNC', localMod: 'DTV2', bands: '6,7,8,9,10,11', sort: 'delta',    pages: 2 },
+      { mfMod: 'HT',   localMod: 'HTV2', bands: '5,6,7,8,9,10,11', sort: 'delta',  pages: 1 },
+      { mfMod: 'NM',   localMod: 'V2',   bands: '7,8,9,10,11',   sort: 'official', pages: 3 },
+      { mfMod: 'DTNC', localMod: 'DTV2', bands: '8,9,10,11',     sort: 'official', pages: 3 }
     ];
     let added = 0, updated = 0, totalFetched = 0;
     const byKey = new Map(state.maps.map(m => [`${m.bid}|${canonMod(m.mod)}`, m]));
@@ -4142,7 +4160,7 @@ async function fetchLiveManiaFarmer() {
     const tasks = [];
     for (const q of queries) {
       for (let page = 1; page <= q.pages; page++) {
-        const qs = `?mods=${encodeURIComponent(q.mfMod)}&status=ranked&starBands=${encodeURIComponent(q.bands)}&sort=delta&dir=desc&page=${page}&pageSize=100`;
+        const qs = `?mods=${encodeURIComponent(q.mfMod)}&status=ranked&starBands=${encodeURIComponent(q.bands)}&sort=${encodeURIComponent(q.sort)}&dir=desc&page=${page}&pageSize=100`;
         tasks.push(
           fetch('/api/maniafarmer' + qs)
             .then(resp => { if (!resp.ok) throw new Error(`HTTP ${resp.status}`); return resp.json(); })
@@ -4157,7 +4175,8 @@ async function fetchLiveManiaFarmer() {
         const off = Number(r.officialStar);
         const sun = Number(r.reworkStar);
         if (!r.id || !isFinite(off) || !isFinite(sun)) continue;
-        if (off - sun < 0.05) continue; // Only keep positive-delta PP farm maps
+        // Keep high-SR maps (off >= 7.5★) even at zero / mild negative Δ (down to -0.80★) for late-game 1000+ pp farming!
+        if (off - sun < (off >= 7.5 ? -0.80 : 0.05)) continue;
         const bid = String(r.id);
         const key = `${bid}|${q.localMod}`;
         const title = `${r.artist || ''} - ${r.title || ''} [${r.version || ''}]`.trim();
@@ -4183,7 +4202,7 @@ async function fetchLiveManiaFarmer() {
 
     dedupeState(state);
     renderAll();
-    box.innerHTML = `✅ <b>同步完成！</b>共從 ManiaFarmer 掃描 <b>${totalFetched} 筆</b> Ranked 4K 譜面：<b>新增 ${added} 張新圖</b>、校準更新 ${updated} 張（完整保留你所有既有 PB 與封頂標記）。目前總圖庫：<b>${state.maps.length} 張</b>！`;
+    box.innerHTML = `✅ <b>同步完成！</b>共從 ManiaFarmer 掃描 <b>${totalFetched} 筆</b> Ranked 4K 譜面（含高 Δ ＋ 全站高星 NM/DT）：<b>新增 ${added} 張新圖</b>、校準更新 ${updated} 張（完整保留你所有既有 PB 與封頂標記）。目前總圖庫：<b>${state.maps.length} 張</b>！`;
     showToast(`同步完成！新增 ${added} 張最新 4K 圖`);
   } catch (err) {
     box.className = 'note warn';
