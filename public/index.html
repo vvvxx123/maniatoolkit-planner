@@ -2181,11 +2181,11 @@ function estimateURandMA(mapObj, a320, gap) {
   const riceUrAdj = lnPct < 20 ? -15.0 : 0.0;
   const urRise = Math.max(0, (gap + 22) * 3.1 + Math.pow(Math.max(0, gap - 1), 1.65) * 4.5 + riceUrAdj);
   let ur = Math.min(220.0, urFloor + urRise);
-  if (isHR && hasTalent('surgeon')) ur = Math.max(urFloor, ur * 0.92);
+  if (isHR && hasTalent('surgeon')) ur = Math.max(urFloor * 0.90, ur * 0.90);
 
   // MA ratio scales inversely with UR, drops ~48% under HR tight windows, and ~22% lower on ScoreV1 high-LN
   const baseMA = Math.max(0.75, (385 / Math.max(32, ur)) * (1 + Math.max(0, eff.ACC - 63) * 0.018));
-  let ma = isHR ? baseMA * (hasTalent('surgeon') ? 0.64 : 0.50) : baseMA;
+  let ma = isHR ? baseMA * (hasTalent('surgeon') ? 0.58 : 0.50) : baseMA;
   if (!isV2 && lnPct >= 25) ma *= 0.78;
   if (hasTalent('v2judge') && isV2) ma *= 1.12;
   if (hasTalent('metro')) ma *= 1.15;
