@@ -1140,7 +1140,7 @@ function getDefaultState() {
 }
 
 const STORAGE_KEY = 'maniatoolkit_dashboard_pages_v1';
-const MODEL_VER = 25;
+const MODEL_VER = 26;
 let state = loadState();
 function isStatsAnchored(st = state) {
   if (!st || !st.stats) return false;
@@ -1861,15 +1861,15 @@ function rawPredictA320(mapObj, opts = {}) {
   // V25 412-play exact-PERIPH multi-player calibrated curve (Playable MAE 0.989%, PP MAE 44.4 pp, HR MAE 0.51%)
   let a320 = 0.952 - 0.0040 * gap - (0.00018 * over * over) / (1.0 + over / 50.0);
 
-  // Soft ceiling based on ACC (V25 calibrated across ACC 20..80)
-  const accSlope = eff.ACC < 63 ? 0.00016 : 0.00045;
-  const accCeil = Math.min(0.994, 0.977 + (eff.ACC - 63) * accSlope + (!isV2 ? 0.004 : 0) + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0018 : 0));
+  // Soft ceiling based on ACC (V26 calibrated through ACC=75/eff=82 + AccOCD: Street-Phi 99.20%, FLN 99.08%)
+  const accSlope = eff.ACC < 63 ? 0.00016 : 0.00052;
+  const accCeil = Math.min(0.995, 0.977 + (eff.ACC - 63) * accSlope + (!isV2 ? 0.004 : 0) + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0018 : 0));
   if (a320 > accCeil - 0.015) {
     a320 = accCeil - 0.015 * Math.exp(-(a320 - (accCeil - 0.015)) / 0.015);
   }
-  // HR tight window MA ratio penalty (V25 calibrated across 75 playable HR runs incl. Surgeon: mean -0.06%, MAE 0.51%)
+  // HR tight window MA ratio penalty (V26 calibrated across ACC=50..75 A/B pairs: gentle accShield prevents high-ACC HR over-optimism)
   if (isHR) {
-    const accShield = Math.max(0.25, 1.0 - Math.max(0, eff.ACC - 63) / 38.0);
+    const accShield = Math.max(0.72, 1.0 - Math.max(0, eff.ACC - 63) / 180.0);
     const rawHrBase = Math.max(0.0085, Math.min(0.0200, 0.0120 + (gap + 4.0) * 0.00015));
     let hrAccDrop = rawHrBase * accShield;
     if (hasTalent('surgeon')) hrAccDrop *= 0.62;
@@ -1885,7 +1885,7 @@ function rawPredictA320(mapObj, opts = {}) {
   if (hasTalent('speedeng') && (isDT || (mapObj.sun || 0) >= 6.8 || core.includes('SPD'))) a320 += 0.0022;
   if (hasTalent('invhand') && lnPct >= 30) a320 += 0.0030;
   if (hasTalent('feather') && lnPct >= 30 && isV2) a320 += 0.0030;
-  if (hasTalent('lnwall') && lnPct >= 30) a320 += 0.0032;
+  if (hasTalent('lnwall') && lnPct >= 30) a320 += 0.0012;
   if (hasTalent('bigheart') && gap > 2.0) a320 += 0.0024;
   if (hasTalent('surgeon') && !isHR && (mapObj.od || 0) >= 8.5) a320 += 0.0022;
 
@@ -2234,8 +2234,8 @@ function predictMap(mapObj, isTenPull = false) {
   const emp = getMapEmpiricalProfile(mapObj, base.a320);
   let meanA320 = base.a320 + calib;
   let sigma = priorSigma;
-  const accSlopeM = eff.ACC < 63 ? 0.00016 : 0.00045;
-  const accCeil = Math.min(0.994, 0.977 + (eff.ACC - 63) * accSlopeM + (!isV2 ? 0.004 : 0) + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0018 : 0));
+  const accSlopeM = eff.ACC < 63 ? 0.00016 : 0.00052;
+  const accCeil = Math.min(0.995, 0.977 + (eff.ACC - 63) * accSlopeM + (!isV2 ? 0.004 : 0) + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0018 : 0));
   if (emp && emp.totalRuns >= 1) {
     const rawRes = emp.snapBias != null ? (emp.snapBias - calib) : (emp.meanA320 - meanA320);
     const residual = Math.max(-0.032, Math.min(0.025, rawRes));
