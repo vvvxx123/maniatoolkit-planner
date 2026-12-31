@@ -57,11 +57,11 @@
   .kpi.green .val { color: var(--green); }
 
   /* Tabs */
-  .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
   .tab-btn {
     background: var(--card); color: var(--muted); border: 1px solid var(--border);
-    border-radius: 10px; padding: 9px 16px; font-size: 14px; font-weight: 600;
-    cursor: pointer; transition: all .15s ease;
+    border-radius: 10px; padding: 8px 12px; font-size: 13px; font-weight: 600;
+    cursor: pointer; transition: all .15s ease; white-space: nowrap;
   }
   .tab-btn:hover { color: var(--text); border-color: var(--cyan); }
   .tab-btn.active {
@@ -136,10 +136,16 @@
   .b-mod { background: rgba(255,255,255,.08); color: #e2e8f0; border: 1px solid rgba(255,255,255,.16); font-family: monospace; }
 
   /* Table */
-  .tbl-wrap { overflow-x: auto; }
+  .tbl-wrap { overflow-x: auto; position: relative; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { padding: 8px 9px; text-align: left; border-bottom: 1px solid rgba(255,255,255,.06); vertical-align: middle; }
-  th { color: var(--muted); font-size: 12px; font-weight: 600; background: rgba(0,0,0,.22); position: sticky; top: 0; }
+  th, td { padding: 7px 8px; text-align: left; border-bottom: 1px solid rgba(255,255,255,.06); vertical-align: middle; }
+  th { color: var(--muted); font-size: 12px; font-weight: 600; background: #0f1628; position: sticky; top: 0; z-index: 2; }
+  #tab-maps table th:first-child, #tab-maps table td:first-child {
+    position: sticky; left: 0; background: var(--card); z-index: 3;
+    min-width: 190px; max-width: 265px; box-shadow: 2px 0 8px rgba(0,0,0,.35);
+  }
+  #tab-maps table th:first-child { background: #0f1628; z-index: 4; }
+  #tab-maps table tr:hover td:first-child { background: #19253f; }
   tr:hover td { background: rgba(56,189,248,.05); }
   .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .gain-pos { color: var(--green); font-weight: 700; }
@@ -287,11 +293,11 @@
   <div class="tabs">
     <button class="tab-btn active" data-tab="profile">📊 面板＆外設＆天賦</button>
     <button class="tab-btn" data-tab="maps">🗺️ 4K 刷分圖庫 (<span id="map-count">0</span>)</button>
-    <button class="tab-btn" data-tab="import">📥 貼上 DC 結算（實時更新）</button>
+    <button class="tab-btn" data-tab="import">📥 貼上 DC 結算</button>
     <button class="tab-btn" data-tab="dan">🏆 段位模擬＆備份</button>
     <button class="tab-btn" data-tab="tower">🗼 爬塔三選一</button>
     <button class="tab-btn" data-tab="ach">🏅 成就攻略 (<span id="ach-count">0/73</span>)</button>
-    <button class="tab-btn" data-tab="quiz">🔤 開字母猜歌＆Wordle 機器人</button>
+    <button class="tab-btn" data-tab="quiz">🔤 猜歌＆Wordle</button>
   </div>
 
   <!-- TAB 1: PROFILE -->
@@ -299,15 +305,21 @@
     <div class="grid-2">
       <!-- Left: Stats & Peripherals -->
       <div class="card">
-        <h2>
-          <span>🏋️ 九大實力指標 ＋ 外設裝備（點擊星星直接升級）</span>
-          <span class="flex-row">
-            <label style="font-size:12px;color:var(--muted);">GP:</label>
-            <input type="number" id="in-gp" style="width:74px;padding:4px 7px;" />
-            <label style="font-size:12px;color:var(--muted);">TP:</label>
-            <input type="number" id="in-tp" style="width:66px;padding:4px 7px;" />
-            <label style="font-size:12px;color:var(--muted);">總PP:</label>
-            <input type="number" step="0.01" id="in-totalpp" style="width:94px;padding:4px 7px;" />
+        <h2 style="flex-wrap:wrap;row-gap:6px;">
+          <span>🏋️ 九大實力指標 ＋ 外設裝備（點星升級）</span>
+          <span class="flex-row" style="gap:8px;">
+            <span style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">
+              <label style="font-size:12px;color:var(--muted);">GP:</label>
+              <input type="number" id="in-gp" style="width:72px;padding:4px 7px;" />
+            </span>
+            <span style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">
+              <label style="font-size:12px;color:var(--muted);">TP:</label>
+              <input type="number" id="in-tp" style="width:64px;padding:4px 7px;" />
+            </span>
+            <span style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">
+              <label style="font-size:12px;color:var(--muted);">總PP:</label>
+              <input type="number" step="0.01" id="in-totalpp" style="width:92px;padding:4px 7px;" />
+            </span>
           </span>
         </h2>
         <div id="stats-editor"></div>
@@ -567,8 +579,9 @@
           <option value="秘聞逸事">🤫 秘聞逸事</option>
         </select>
         <label class="checkbox-pill"><input type="checkbox" id="ach-show-done" /> 顯示已解鎖成就</label>
-        <span class="spacer"></span>
-        <span style="font-size:12px;color:var(--muted);">勾選「已解」會自動更新每日 TP 上限與段位推算天數；也可直接把 DC 成就圖鑑貼到「📥 貼上 DC 結算」自動同步！</span>
+      </div>
+      <div style="font-size:12px;color:var(--muted);margin:-4px 0 8px;">
+        💡 勾選「已解」會自動更新每日 TP 上限與段位推算天數；也可直接把 DC 成就圖鑑貼到「📥 貼上 DC 結算」自動同步！
       </div>
       <div class="note" style="margin-bottom:10px;">
         ⚠️ <b>誠實標註</b>：除機器人原文已寫明數字者（如 10 勝、30 天、500 次、45 UR、20:1、5000 GP）外，其餘隱藏門檻皆為依原文敘述與實測反推的<b>「條件推測」</b>。
@@ -1236,12 +1249,14 @@ function reanchorHistoryFromTimeline() {
 }
 
 function sanitizeMapTitle(t) {
-  return String(t || '')
+  let s = String(t || '').trim();
+  const hadMdLink = /\]\(https?:\/\/osu\.ppy\.sh[^\s)]*\)/i.test(s);
+  s = s
     .replace(/\]\(https?:\/\/osu\.ppy\.sh[^\s)]*\)/gi, '')
     .replace(/\\([\[\]])/g, '$1')
-    .replace(/\[\[4K\]\s*/g, '[')
-    .replace(/^\[([^\[\]]+ - [^\n]+)\]$/, '$1')
-    .trim();
+    .replace(/\[\[4K\]\s*([^\]]+)\](?:\])?/gi, '[$1]');
+  if (hadMdLink && s.startsWith('[')) s = s.slice(1);
+  return s.replace(/^🎹\s*/, '').replace(/^\[([^\[\]]+ - [^\n]+)\]$/, '$1').trim();
 }
 
 // Stamp baseline raw prediction on legacy/stale history entries whenever MODEL_VER bumps
@@ -1450,6 +1465,7 @@ function dedupeState(st) {
   if (Array.isArray(st.history)) {
     const cleanH = [];
     for (const h of st.history) {
+      if (h.title) h.title = sanitizeMapTitle(h.title);
       h.mod = canonMod(h.mod);
       h.bid = repairBid(h.bid, h.title, h.mod, h.off, h.sun);
       const km = KNOWN_UNRANKED_META[String(h.bid)];
@@ -1485,6 +1501,7 @@ function dedupeState(st) {
     const byTitleMod = new Map();
     const cleanM = [];
     for (const m of st.maps) {
+      if (m.title) m.title = sanitizeMapTitle(m.title);
       m.mod = canonMod(m.mod);
       m.bid = repairBid(m.bid, m.title, m.mod, m.off, m.sun);
       const key = `${m.bid}|${m.mod}`;
@@ -3078,7 +3095,9 @@ function renderMapsTable() {
   }
 
   const hrCnt = rows.filter(r => r.isVirtualHR).length;
-  document.getElementById('filter-count').textContent = `顯示 ${rows.length} 筆（實圖庫 ${state.maps.length} 張${hrCnt ? ` ＋ HR推算 ${hrCnt} 筆` : ''}）`;
+  const shownCnt = Math.min(rows.length, 320);
+  const countPrefix = rows.length > 320 ? `顯示前 ${shownCnt} / 共 ${rows.length} 筆` : `顯示 ${rows.length} 筆`;
+  document.getElementById('filter-count').textContent = `${countPrefix}（實圖庫 ${state.maps.length} 張${hrCnt ? ` ＋ HR推算 ${hrCnt} 筆` : ''}${rows.length > 320 ? '；可用搜尋縮小範圍' : ''}）`;
 
   const tbody = document.getElementById('maps-tbody');
   tbody.innerHTML = rows.slice(0, 320).map(({ m, idx, isVirtualHR, p, gain, wgain }) => {
@@ -4391,6 +4410,7 @@ document.getElementById('btn-fetch-mf').addEventListener('click', fetchLiveMania
 let TITLE_DB = []; // Array of [id, title, artist, status(1=R,4=L), keyMask(1=4K,2=7K,3=both), plays]
 let TITLE_DB_META = { count: 0, updatedAt: '' };
 let titleDbLoaded = false;
+let _titleDbPromise = null;
 
 const EXTRA_TITLES_KEY = 'maniatoolkit_extra_titles_v1';
 
@@ -4403,36 +4423,42 @@ function updateTitleStatusBanner() {
 
 async function loadTitleDB(force = false) {
   if (titleDbLoaded && !force) return;
+  if (_titleDbPromise && !force) return _titleDbPromise;
   const stEl = document.getElementById('quiz-db-status');
-  try {
-    stEl.textContent = '載入 4K/7K 題庫中...';
-    const resp = await fetch('./mania_titles.json');
-    if (!resp.ok) throw new Error('HTTP ' + resp.status);
-    const data = await resp.json();
-    const baseRows = Array.isArray(data.rows) ? data.rows : [];
-    const seen = new Set(baseRows.map(r => r[0]));
-    const merged = [...baseRows];
-    let updatedAt = data.updatedAt || '';
+  _titleDbPromise = (async () => {
     try {
-      const extraRaw = localStorage.getItem(EXTRA_TITLES_KEY);
-      if (extraRaw) {
-        const extra = JSON.parse(extraRaw);
-        if (Array.isArray(extra.rows)) {
-          for (const r of extra.rows) {
-            if (!seen.has(r[0])) { seen.add(r[0]); merged.push(r); }
+      stEl.textContent = '載入 4K/7K 題庫中...';
+      const resp = await fetch('./mania_titles.json');
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const data = await resp.json();
+      const baseRows = Array.isArray(data.rows) ? data.rows : [];
+      const seen = new Set(baseRows.map(r => r[0]));
+      const merged = [...baseRows];
+      let updatedAt = data.updatedAt || '';
+      try {
+        const extraRaw = localStorage.getItem(EXTRA_TITLES_KEY);
+        if (extraRaw) {
+          const extra = JSON.parse(extraRaw);
+          if (Array.isArray(extra.rows)) {
+            for (const r of extra.rows) {
+              if (!seen.has(r[0])) { seen.add(r[0]); merged.push(r); }
+            }
           }
+          if (extra.updatedAt) updatedAt = extra.updatedAt;
         }
-        if (extra.updatedAt) updatedAt = extra.updatedAt;
-      }
-    } catch {}
-    TITLE_DB = merged;
-    TITLE_DB_META = { count: TITLE_DB.length, updatedAt };
-    titleDbLoaded = true;
-    updateTitleStatusBanner();
-    renderWordleAll();
-  } catch (err) {
-    stEl.innerHTML = `<span style="color:var(--red);">無法載入題庫，請重新整理頁面後再試</span>`;
-  }
+      } catch {}
+      TITLE_DB = merged;
+      TITLE_DB_META = { count: TITLE_DB.length, updatedAt };
+      titleDbLoaded = true;
+      updateTitleStatusBanner();
+      renderWordleAll();
+    } catch (err) {
+      stEl.innerHTML = `<span style="color:var(--red);">無法載入題庫，請重新整理頁面後再試</span>`;
+    } finally {
+      _titleDbPromise = null;
+    }
+  })();
+  return _titleDbPromise;
 }
 
 async function syncTitleDB() {
@@ -4971,7 +4997,7 @@ function renderWordleAll() {
         ${bKeys.length ? `⬛ <span style="color:#94a3b8;">${bKeys.join(' ')}</span>` : ''}
       </div>`;
   } else {
-    histEl.innerHTML = `<div class="note" style="font-size:12px;">💡 目前版型 ${patLbl}——右側已算出最強開局詞！若題目有空格，直接把 DC 的 <code>___ ___ ____</code> 或 <code>3 3 4</code> 貼到上方「版型」欄就會自動精準鎖定。</div>`;
+    histEl.innerHTML = `<div class="note" style="font-size:12px;">💡 目前版型 ${patLbl}——已算出最強開局詞（見推薦欄）！若題目有空格，直接把 DC 的 <code>___ ___ ____</code> 或 <code>3 3 4</code> 貼到上方「版型」欄就會自動精準鎖定。</div>`;
   }
 
   if (!TITLE_DB.length) {
@@ -5708,7 +5734,7 @@ async function syncSharedMapsFromCloud() {
         }
       } else if (sm.off > 0 && sm.sun > 0) {
         const nm = {
-          bid: String(sm.bid), title: sm.title, mod: canonMod(sm.mod),
+          bid: String(sm.bid), title: sanitizeMapTitle(sm.title), mod: canonMod(sm.mod),
           off: sm.off, sun: sm.sun, len: sm.len || '3:00', ln: sm.ln ?? 50,
           core: Array.isArray(sm.core) && sm.core.length >= 2 ? sm.core : ['CRD', 'REL'],
           notes: sm.notes >= 300 ? sm.notes : 3500, pbPP: null, pbAcc: null
@@ -5719,8 +5745,9 @@ async function syncSharedMapsFromCloud() {
       }
     }
     if (added > 0 || enriched > 0) {
+      dedupeState(state);
       _suppressAutoSave = true;
-      try { renderAll(true); } finally { _suppressAutoSave = false; }
+      try { renderAll(false); } finally { _suppressAutoSave = false; }
     }
   } catch (_) {}
 }
@@ -6146,8 +6173,8 @@ function evalTowerSingleCore(opt, floorCtx, core, lnPct, lenSec, statsOverride =
     eff = getEffectiveStats({ isV2, isDT, isHR, lenSec: adjLenSec, lnPct, isTech: core.includes('TECH') }).withTalent;
     calib = getCalibOffset(getCalibContextKey(effMod || 'V2', lnPct));
     meanA320 = base.a320 + calib;
-    const accSlopeM = eff.ACC < 63 ? 0.00010 : 0.00055;
-    const accCeil = Math.min(0.994, 0.978 + (eff.ACC - 63) * accSlopeM + (!isV2 ? 0.004 : 0) + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
+    const accSlopeM = eff.ACC < 63 ? 0.00016 : 0.00045;
+    const accCeil = Math.min(0.994, 0.977 + (eff.ACC - 63) * accSlopeM + (!isV2 ? 0.004 : 0) + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0018 : 0));
     if (meanA320 > accCeil - 0.010) {
       meanA320 = accCeil - 0.010 * Math.exp(-(meanA320 - (accCeil - 0.010)) / 0.010);
     }
@@ -6168,7 +6195,7 @@ function evalTowerSingleCore(opt, floorCtx, core, lnPct, lenSec, statsOverride =
 
     const minPlay = Math.min(eff.ACC, eff.SPD, eff.STA, eff.JACK, eff.CRD, eff.REL, eff.TECH);
     const riceFrac = Math.max(0.0, Math.min(1.0, (100.0 - lnPct) / 100.0));
-    const extRate = 0.04 + 0.72 * riceFrac;
+    const extRate = 0.05 + 0.40 * riceFrac;
     // Approximate raw pre-penalty shortboard deduction for diagnostic display
     extPen = Math.max(0, (base.effPower - minPlay) - 23.0) * extRate * (hasTalent('hex') ? 0.72 : 1.0);
   } finally {
@@ -6233,7 +6260,7 @@ function evaluateTowerOption(opt, floorCtx) {
   else if (opt.od >= 8.5) reasons.push({ cls: 'warn', txt: `OD ${opt.od} 偏嚴` });
   if ((opt.notes || 0) >= 4200 && scoreAcc >= floorCtx.targetAcc) reasons.push({ cls: 'good', txt: `高物量波動小 (±${avgSigma.toFixed(2)}%)` });
   else if ((opt.notes || 0) <= 2200) reasons.push({ cls: (scoreAcc < floorCtx.targetAcc ? 'warn' : ''), txt: `短物量波動大 (±${avgSigma.toFixed(2)}%)` });
-  if (minEval.lenSec <= 120) reasons.push({ cls: 'good', txt: `短圖減壓 (${Math.floor(minEval.lenSec/60)}:${String(minEval.lenSec%60).padStart(2,'0')})` });
+  if (minEval.lenSec <= 120) reasons.push({ cls: 'warn', txt: `短圖高密 (${Math.floor(minEval.lenSec/60)}:${String(minEval.lenSec%60).padStart(2,'0')}，難度 +0.65)` });
   else if (minEval.lenSec >= 300) reasons.push({ cls: 'warn', txt: `長圖耗耐力 (${Math.floor(minEval.lenSec/60)}:${String(minEval.lenSec%60).padStart(2,'0')})` });
   if (minEval.extPen >= 2.0) reasons.push({ cls: 'bad', txt: `短板扣分偏高` });
   if (String(opt.mod).includes('HR')) reasons.push({ cls: 'bad', txt: `HR 嚴判高壓` });
@@ -6321,9 +6348,10 @@ function renderTowerResults() {
       .map(opt => evaluateTowerOption(opt, fl))
       .sort((a, b) => (b.scoreProb - a.scoreProb) || (b.scoreAcc - a.scoreAcc));
 
+    const fmtPass = p => (p < 0.0005 ? '0.0%' : `${(p * 100).toFixed(1)}%`);
     const best = ranked[0];
     const second = ranked[1];
-    const probPct = (best.scoreProb * 100).toFixed(1);
+    const probPct = fmtPass(best.scoreProb);
     const marginAcc = second ? (best.scoreAcc - second.scoreAcc) : 0;
     const probColor = best.scoreProb >= 0.85 ? 'var(--green)' : (best.scoreProb >= 0.50 ? 'var(--gold)' : 'var(--red)');
     const fTitle = fl.floor != null ? `第 ${fl.floor} / ${fl.maxFloor} 層` : '爬塔挑戰';
@@ -6334,7 +6362,7 @@ function renderTowerResults() {
           <b style="color:var(--cyan);font-size:14px;">🗼 ${escTowerHtml(fTitle)}</b>
           <span style="color:var(--muted);margin-left:8px;">目標難度 <b style="color:var(--text);">${fl.targetVal.toFixed(2)}</b> ｜ 條件 <b>${fl.forceV2 ? 'ScoreV2 ' : ''}≥ ${fl.targetAcc}%</b>${fl.rewardTP ? ` ｜ 首通 <b style="color:var(--green);">+${fl.rewardTP} TP</b>` : ''}</span>
         </div>
-        <span style="color:${probColor};font-weight:700;">🏆 推薦：選項 ${best.opt.idx}（通關率 ${probPct}%${second ? `，領先次選 +${marginAcc.toFixed(2)}%` : ''}）</span>
+        <span style="color:${probColor};font-weight:700;">🏆 推薦：選項 ${best.opt.idx}（通關率 ${probPct}${second ? `，預估準度領先次選 +${marginAcc.toFixed(2)}%` : ''}）</span>
       </div>`;
 
     ranked.forEach((item, rIdx) => {
@@ -6342,10 +6370,10 @@ function renderTowerResults() {
       const rankTag = rIdx === 0
         ? `<span class="badge b-t0">🏆 #1 最穩推薦</span>`
         : (rIdx === 1 ? `<span class="badge b-t1">#2 次選</span>` : `<span class="badge b-bad">#3 建議避開</span>`);
-      const pPct = (item.scoreProb * 100).toFixed(1);
+      const pPct = fmtPass(item.scoreProb);
       const pCol = item.scoreProb >= 0.85 ? 'var(--green)' : (item.scoreProb >= 0.50 ? 'var(--gold)' : 'var(--red)');
-      const accRangeTxt = item.evals.length > 1
-        ? `（區間 ${item.minAcc.toFixed(2)}%～${item.maxAcc.toFixed(2)}%）`
+      const accRangeTxt = (item.evals.length > 1 && (item.maxAcc - item.minAcc) >= 0.05)
+        ? `（多鍵型區間 ${item.minAcc.toFixed(2)}%～${item.maxAcc.toFixed(2)}%）`
         : '';
       const bidLink = item.bid
         ? ` <a href="https://osu.ppy.sh/b/${item.bid}" target="_blank" rel="noopener" style="color:var(--cyan);font-size:11.5px;text-decoration:none;">🔗 b/${item.bid}</a>`
@@ -6353,6 +6381,8 @@ function renderTowerResults() {
       const lnStr = item.lnPct != null ? `LN ${item.lnPct}%` : 'LN 未查到';
       const lenStr = `${Math.floor(item.lenSec / 60)}:${String(item.lenSec % 60).padStart(2, '0')}`;
       const coreStr = item.coreInfo.candidates.length > 1 ? item.coreInfo.tag : `${item.coreInfo.primary.join('+')} (${item.coreInfo.tag})`;
+      const lenAdjDelta = item.avgGap - (item.val - item.avgEff);
+      const adjNote = Math.abs(lenAdjDelta) >= 0.15 ? `，含時長/LN修正 ${lenAdjDelta >= 0 ? '+' : ''}${lenAdjDelta.toFixed(1)}` : '';
 
       html += `<div class="tw-opt ${rankCls}">
         <div class="tw-opt-top">
@@ -6362,7 +6392,7 @@ function renderTowerResults() {
             ${item.opt.version ? `<span style="color:var(--muted);"> [${escTowerHtml(item.opt.version)}]</span>` : ''}${bidLink}
           </div>
           <div style="text-align:right;white-space:nowrap;">
-            <span style="font-size:14px;font-weight:700;color:${pCol};">過關率 ${pPct}%</span>
+            <span style="font-size:14px;font-weight:700;color:${pCol};">過關率 ${pPct}</span>
             <span style="font-size:12px;color:var(--muted);margin-left:8px;">預估 V2 <b style="color:var(--text);">${item.scoreAcc.toFixed(2)}%</b> ± ${item.sigmaPct.toFixed(2)}%${accRangeTxt}</span>
           </div>
         </div>
@@ -6371,7 +6401,7 @@ function renderTowerResults() {
           <span class="tw-chip">Mod ${escTowerHtml(item.opt.mod)} ｜ OD ${item.opt.od} ｜ ${item.opt.notes} 物</span>
           <span class="tw-chip">${lnStr} ｜ ${lenStr}${item.nps ? ` ｜ ${item.nps} NPS` : ''}${item.bpm ? ` ｜ ${Math.round(item.bpm)} BPM` : ''}</span>
           <span class="tw-chip">鍵型：${escTowerHtml(coreStr)}</span>
-          <span class="tw-chip">戰力 ${item.avgEff.toFixed(1)} vs 估值 ${item.val.toFixed(1)}（Δ ${item.avgGap >= 0 ? '+' : ''}${item.avgGap.toFixed(1)}）</span>
+          <span class="tw-chip">戰力 ${item.avgEff.toFixed(1)} vs 估值 ${item.val.toFixed(1)}（淨差 ${item.avgGap >= 0 ? '+' : ''}${item.avgGap.toFixed(1)}${adjNote}）</span>
           ${item.reasons.map(r => `<span class="tw-chip ${r.cls}">${escTowerHtml(r.txt)}</span>`).join('')}
         </div>
       </div>`;
@@ -6548,6 +6578,7 @@ function renderTowerPlanner() {
   let tblHtml = `<table class="tw-mini-tbl">
     <thead><tr><th>爬塔隨機鍵型</th><th>目前預估 V2</th><th>目前通關率</th>${upgrades.length ? '<th>加點後 V2</th><th>加點後通關率</th>' : ''}</tr></thead>
     <tbody>`;
+  const fmtPlanPass = p => (p < 0.0005 ? '0.0%' : `${(p * 100).toFixed(1)}%`);
   curRows.forEach((cr, i) => {
     const nr = nextRows[i];
     const cCol = cr.passProb >= 0.85 ? 'var(--green)' : (cr.passProb >= 0.50 ? 'var(--gold)' : 'var(--red)');
@@ -6556,8 +6587,8 @@ function renderTowerPlanner() {
     tblHtml += `<tr>
       <td>${escTowerHtml(cr.name)}</td>
       <td><b>${cr.v2Acc.toFixed(2)}%</b></td>
-      <td style="color:${cCol};font-weight:700;">${(cr.passProb * 100).toFixed(0)}%</td>
-      ${upgrades.length ? `<td><b>${nr.v2Acc.toFixed(2)}%</b> <span style="color:var(--green);font-size:11px;">(+${dAcc.toFixed(2)}%)</span></td><td style="color:${nCol};font-weight:700;">${(nr.passProb * 100).toFixed(0)}%</td>` : ''}
+      <td style="color:${cCol};font-weight:700;">${fmtPlanPass(cr.passProb)}</td>
+      ${upgrades.length ? `<td><b>${nr.v2Acc.toFixed(2)}%</b> <span style="color:var(--green);font-size:11px;">(+${dAcc.toFixed(2)}%)</span></td><td style="color:${nCol};font-weight:700;">${fmtPlanPass(nr.passProb)}</td>` : ''}
     </tr>`;
   });
   tblHtml += `</tbody></table>`;

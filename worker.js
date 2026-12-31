@@ -19,7 +19,7 @@ const CORS_HEADERS = {
 };
 
 const AUTO_UNCLAIMED_SALT = 'AUTO_UNCLAIMED';
-const MTK_SIG_RE = /模擬成績|段位挑戰|修練面板|修練狀態面板|外設裝備商店|成就圖鑑|SunnySR|九大實力指標|九大外設清單|天賦面板|天賦系統|天賦配置|已解鎖欄位|目前裝備天賦|第\s*1\s*格[：:]/;
+const MTK_SIG_RE = /模擬成績|段位挑戰|瓶頸診斷|建議補強|內建4K解析|修練面板|修練狀態面板|外設裝備商店|成就圖鑑|SunnySR|九大實力指標|九大外設清單|天賦面板|天賦系統|天賦配置|已解鎖欄位|目前裝備天賦|第\s*1\s*格[：:]/;
 const MTK_PANEL_RE = /修練面板|外設裝備商店|修練狀態面板|成就圖鑑|天賦面板|天賦系統|天賦配置|已解鎖欄位|目前裝備天賦/;
 
 function jsonResp(data, status = 200, extraHeaders = {}) {
@@ -585,6 +585,17 @@ async function handleGetPlayer(request, env, rawId) {
   }
 }
 
+function cleanSharedTitle(t) {
+  let s = String(t || '').trim();
+  const hadMdLink = /\]\(https?:\/\/osu\.ppy\.sh[^\s)]*\)/i.test(s);
+  s = s
+    .replace(/\]\(https?:\/\/osu\.ppy\.sh[^\s)]*\)/gi, '')
+    .replace(/\\([\[\]])/g, '$1')
+    .replace(/\[\[4K\]\s*([^\]]+)\](?:\])?/gi, '[$1]');
+  if (hadMdLink && s.startsWith('[')) s = s.slice(1);
+  return s.replace(/^🎹\s*/, '').replace(/^\[([^\[\]]+ - [^\n]+)\]$/, '$1').trim();
+}
+
 function sanitizeSharedMaps(maps) {
   if (!Array.isArray(maps)) return [];
   const validAxes = new Set(['ACC', 'SPD', 'STA', 'JACK', 'CRD', 'REL', 'TECH', 'CON', 'FOC']);
@@ -602,7 +613,7 @@ function sanitizeSharedMaps(maps) {
     if (m.pbPP == null && notes < 500) continue;
     const c1 = Array.isArray(m.core) && validAxes.has(m.core[0]) ? m.core[0] : 'CRD';
     const c2 = Array.isArray(m.core) && validAxes.has(m.core[1]) ? m.core[1] : 'REL';
-    const title = String(m.title || '').trim().slice(0, 140);
+    const title = cleanSharedTitle(m.title).slice(0, 140);
     if (!title) continue;
     seen.add(key);
     out.push({
@@ -683,7 +694,7 @@ async function handleSavePlayer(request, env, rawId) {
             INSERT INTO shared_maps (map_key, bid, mod, title, off_sr, sun_sr, len_str, ln_pct, core1, core2, notes, samples, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
             ON CONFLICT(map_key) DO UPDATE SET
-              title = CASE WHEN length(excluded.title) > length(shared_maps.title) THEN excluded.title ELSE shared_maps.title END,
+              title = CASE WHEN shared_maps.title LIKE '%osu.ppy.sh%' OR shared_maps.title LIKE '%[[4K]%' OR length(excluded.title) > length(shared_maps.title) THEN excluded.title ELSE shared_maps.title END,
               off_sr = excluded.off_sr,
               sun_sr = excluded.sun_sr,
               core1 = excluded.core1,
@@ -1205,7 +1216,7 @@ async function handleImportAll(request, env) {
         const mod = String(m?.mod || 'V2').toUpperCase().replace(/[^A-Z0-9]/g, '') || 'V2';
         if (!/^\d{4,7}$/.test(bid)) continue;
         const key = String(m.mapKey || `${bid}|${mod}`);
-        const title = String(m.title || '').trim().slice(0, 140);
+        const title = cleanSharedTitle(m.title).slice(0, 140);
         if (!title) continue;
         stmts.push(
           env.DB.prepare(`
@@ -1260,7 +1271,7 @@ async function handleSharedMaps(env) {
     const maps = (res.results || []).map(r => ({
       bid: r.bid,
       mod: r.mod,
-      title: r.title,
+      title: cleanSharedTitle(r.title),
       off: Number(r.off_sr || 0),
       sun: Number(r.sun_sr || 0),
       len: r.len_str || '3:00',
