@@ -5263,8 +5263,8 @@ const ACHIEVEMENTS = [
   { id:'acc99', cat:'絕對音感', name:'九九歸一', flavor:'把準度推進到幾乎貼近滿分的邊界。', cond:'條件推測：單場準度 ≥ 99%' },
   { id:'acc_hard', cat:'絕對音感', name:'刀鋒精準', flavor:'在更高壓力的譜面裡，連微小偏差都容不下。', cond:'條件推測：高星圖打出 98%~99%+' },
   { id:'all_320', cat:'絕對音感', name:'理論值奇蹟', flavor:'沒有任何雜質，整場只剩最純粹的彩光。', cond:'條件推測：全 320（0 個 300/200/100/50/Miss）' },
-  { id:'ma_high', cat:'絕對音感', name:'七彩瀑布', flavor:'畫面裡幾乎只看得到最亮眼的那個判定。', cond:'條件推測：MA 彩比達 8:1~10:1 以上' },
-  { id:'ur_mid', cat:'絕對音感', name:'節拍器化身', flavor:'穩定得彷彿體內裝了一顆石英震盪器。', cond:'條件推測：模擬 UR ≤ 60~70' },
+  { id:'ma_high', cat:'絕對音感', name:'七彩瀑布', flavor:'畫面裡幾乎只看得到最亮眼的那個判定。', cond:'條件推測：MA 彩比達 10:1 以上（已實測 2593 Notes 9.76:1 未觸發）' },
+  { id:'ur_mid', cat:'絕對音感', name:'節拍器化身', flavor:'穩定得彷彿體內裝了一顆石英震盪器。', cond:'條件推測：模擬 UR ≤ 60~70（已實測 72.2 UR 未觸發）' },
   { id:'hr_v2', cat:'絕對音感', name:'嚴苛試金石', flavor:'戴上最嚴格的雙重鐐銬，仍打出亮眼表現。', cond:'條件推測：+HRV2 高準度表現' },
   { id:'dt_acc', cat:'絕對音感', name:'音速精準', flavor:'就算時間被大幅加速，節拍依然握在掌心。', cond:'條件推測：+DT 高準度表現' },
   { id:'acc998', cat:'絕對音感', name:'近乎神諭', flavor:'在夠分量的 Ranked 譜面上逼近 99.80%。', cond:'Ranked 圖準度 ≥ 99.80%（ScoreV1 可解）' },
@@ -5288,7 +5288,7 @@ const ACHIEVEMENTS = [
   { id:'choke1', cat:'秘聞逸事', name:'一念之差', flavor:'整首幾乎無懈可擊，卻偏偏多了一道紅叉。', cond:'條件推測：單場剛好 1 Miss' },
   { id:'doorfail', cat:'秘聞逸事', name:'門口跌倒', flavor:'離檢定通過線，只差一口氣的距離。', cond:'條件推測：段位差一點點沒過' },
   { id:'exact_acc', cat:'秘聞逸事', name:'分毫不差', flavor:'結算準度剛好停在整齊得不可思議的刻度上。', cond:'條件推測：準度為整數 .00%' },
-  { id:'reverse_acc', cat:'秘聞逸事', name:'反向精準', flavor:'更糟糕的判定，竟然比沒那麼糟的還多。', cond:'條件推測：Miss > 320 或 50 > 100 或 100 > 200（300>320 且 200>300 已實測未觸發）' },
+  { id:'reverse_acc', cat:'秘聞逸事', name:'反向精準', flavor:'更糟糕的判定，竟然比沒那麼糟的還多。', cond:'條件推測：Ranked 圖 Miss > 320 或 50 > 100（已實測 300>320、200>320、200>300 皆未觸發）' },
   { id:'late_night', cat:'秘聞逸事', name:'深夜修仙', flavor:'萬籟俱寂的凌晨，鍵盤聲依舊在空氣裡迴盪。', cond:'凌晨時段遊玩' },
   { id:'masochist', cat:'秘聞逸事', name:'受虐狂體驗', flavor:'主動把判定調到非人領域來折磨自己。', cond:'條件推測：開啟 +HRV2 或極限 Mod 挑戰' },
   { id:'reset_build', cat:'秘聞逸事', name:'破而後立', flavor:'放下既有的一切配置，選擇從頭再來。', cond:'重置一次能力配點' },
@@ -5297,7 +5297,7 @@ const ACHIEVEMENTS = [
   { id:'err_404', cat:'秘聞逸事', name:'查無此譜', flavor:'連伺服器都查無此譜的荒謬準度，像極了迷路的回音。', cond:'條件推測：結算準度剛好 40.40%（HTTP 404）' },
   { id:'palindrome', cat:'秘聞逸事', name:'鏡像迴文', flavor:'鏡面兩側映出相同的倒影，連小數點都不曾偏斜。', cond:'條件推測：準度或 PP 呈現迴文（如 94.49%）' },
   { id:'triple_pair', cat:'秘聞逸事', name:'幸運三連星', flavor:'三道光柱同時停在同一個雙數殘影，機率近乎荒唐。', cond:'條件推測：準度/判定三組重複偶數或 77.77%/88.88% 等' },
-  { id:'pure_white', cat:'秘聞逸事', name:'純彩無瑕', flavor:'褪去所有中間色與裂痕，只留最刺眼的純白與完走。', cond:'條件推測：中高星（如 ≥4★~5★）下 0 個 200/100/50/Miss，或全 320（實測 2.10★ Ranked +V2 486/133/0/0/0/0 未觸發）' },
+  { id:'pure_white', cat:'秘聞逸事', name:'純彩無瑕', flavor:'褪去所有中間色與裂痕，只留最刺眼的純白與完走。', cond:'條件推測：≥6★~7★ 下 0 個 200/100/50/Miss，或全 320（已實測 5.27★ Ranked +DTV2 853/220/0/0/0/0 與 5.10★ +HTV2 2312/281/0/0/0/0 未觸發）' },
   { id:'time_paradox', cat:'秘聞逸事', name:'時間悖論', flavor:'在互相矛盾的枷鎖下強行起舞，時間與判定同時扭曲。', cond:'條件推測：同時開 HT + HR + V2 等矛盾組合' },
   { id:'triple_luck', cat:'秘聞逸事', name:'三倍歐氣', flavor:'同一段短暫的連打裡，金光接連砸落了不只兩次。', cond:'條件推測：單次 10 連抽中「稀有大獎 ×3」以上' },
   { id:'clutch_pass', cat:'秘聞逸事', name:'壓線奇蹟', flavor:'不多也不少，像用尺量過般死死貼在檢定線的刀鋒上。', cond:'條件推測：剛好壓在段位門檻線上通關' },
@@ -5447,17 +5447,17 @@ function evaluateAchievement(a) {
         cmd:`${state.cmdPrefix} 4832317 5`
       };
     case 'all_320':
-      return effAcc >= 92
-        ? { feas:'SOON', msg:`目前實戰 ACC ${effAcc.toFixed(1)}，可換「準度強迫症＋人肉節拍器」刷極短 1★~1.5★ 圖賭全 320` }
-        : { feas:'HARD', msg:`目前實戰 ACC ${effAcc.toFixed(1)}（1.88★ 仍有約 20% 判定為 300），全 320 需 ACC 極高（Lv.90+）並搭配極短 1★ 圖才有機會。` };
+      return effAcc >= 78
+        ? { feas:'NOW', msg:`目前實戰 ACC ${effAcc.toFixed(1)}，刷 1103144 +HT（僅 27 Notes，0.64★）單場全 320 機率已達 ~5%+，開 10 連很有機會直接出 27/0！`, cmd:`${state.cmdPrefix} 1103144 HT` }
+        : { feas:'HARD', msg:`目前實戰 ACC ${effAcc.toFixed(1)}，推薦把 ACC 拉到 Lv.75+ 後刷極短 27 Notes 圖（1103144 +HT）賭全 320。`, cmd:`${state.cmdPrefix} 1103144 HT` };
     case 'ma_high':
       return effAcc >= 78
-        ? { feas:'SOON', msg:`目前實戰 ACC ${effAcc.toFixed(1)}，搭「人肉節拍器／V2裁判官」打低星規律純 Rice 圖可衝 8:1~10:1` }
-        : { feas:'HARD', msg:`目前實戰 ACC ${effAcc.toFixed(1)}，實測 1.88★ 最高 MA 約 3.93:1；建議先升 ACC 與音訊延遲（目標 ACC Lv.75+）再換精度天賦衝。` };
+        ? { feas:'NOW', msg:`目前實戰 ACC ${effAcc.toFixed(1)}，實測 91% FLN 圖（3616430 +V2）已達 9.76:1，再刷幾把或補 2~5 級 ACC 即可破 10:1！`, cmd:`${state.cmdPrefix} 3616430 V2` }
+        : { feas:'HARD', msg:`目前實戰 ACC ${effAcc.toFixed(1)}，實測門檻為 MA ≥ 10:1（9.76:1 未觸發）；建議先把 ACC 升到 Lv.75+ 並刷高 LN%（90%+ FLN）圖。`, cmd:`${state.cmdPrefix} 3616430 V2` };
     case 'ur_mid':
-      return estUrFloor <= 65
-        ? { feas:'NOW', msg:`目前預估低星 UR 下限約 ${estUrFloor.toFixed(1)}，直接刷 1★~2★ 純 Rice 圖即可破 60~70 UR！`, cmd:`${state.cmdPrefix} 360801 5` }
-        : { feas:'HARD', msg:`目前實測最低 UR 約 94.5（預估下限 ${estUrFloor.toFixed(1)}）；每 +1 實戰 ACC 約降 1.45 UR，需把 ACC 升到約 Lv.78~82 或搭「人肉節拍器＋準度強迫症」。` };
+      return estUrFloor <= 72
+        ? { feas:'NOW', msg:`目前預估低星 UR 下限約 ${estUrFloor.toFixed(1)}（實測 5599540 +HT 已壓到 72.2），靠正向手氣或再補幾級 ACC 即可壓進 ≤70 UR！`, cmd:`${state.cmdPrefix} 5599540 HT` }
+        : { feas:'HARD', msg:`實測門檻 ≤70 UR（72.2 UR 未觸發，目前預估下限 ${estUrFloor.toFixed(1)}）；每 +1 實戰 ACC 約降 1.45 UR，需把 ACC 升到約 Lv.75~80＋「準度強迫症／人肉節拍器」。`, cmd:`${state.cmdPrefix} 5599540 HT` };
     case 'ma_20':
       return effAcc >= 90
         ? { feas:'SOON', msg:`實戰 ACC ${effAcc.toFixed(1)} 已接近 20:1 門檻，搭精度天賦刷 1★~2★ 多 Note 純 Rice 圖。` }
@@ -5512,8 +5512,8 @@ function evaluateAchievement(a) {
     case 'pure_white':
       return {
         feas:'SOON',
-        msg:'已實測 2.10★ Ranked +V2 打出 486/133/0/0/0/0 Miss 未觸發！推測需要更高星數（如 ≥4★~5★，例如 4★~5★ 純 Rice 短圖）才算「高星純彩」，或是條件要求連 300 都為 0（全 320）。建議改測 4.0★~5.0★ 純 Rice Ranked 圖，若打出 0/0/0/0 仍未跳即可確定需全 320！',
-        cmd:`${state.cmdPrefix} 5575808 V2`
+        msg:'已實測 5.27★ (+DTV2) 與 5.10★ (+HTV2) 皆打出 0 個 200/100/50/Miss 仍未觸發！推測需 ≥6★~7★ 零雜質（例如 6.18★ 的 3616430 +V2），或要求連 300 亦為 0（全 320）。',
+        cmd:`${state.cmdPrefix} 3616430 V2`
       };
     case 'triple_luck':
       return hasTalent('hunter')
