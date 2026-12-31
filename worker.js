@@ -19,6 +19,7 @@ const CORS_HEADERS = {
 };
 
 const AUTO_UNCLAIMED_SALT = 'AUTO_UNCLAIMED';
+const BLOCKED_ALIASES = new Set(['maniatoolkit', 'bot', 'system', 'admin']);
 const MTK_SIG_RE = /模擬成績|段位挑戰|瓶頸診斷|建議補強|內建4K解析|修練面板|修練狀態面板|外設裝備商店|成就圖鑑|SunnySR|九大實力指標|九大外設清單|天賦面板|天賦系統|天賦配置|已解鎖欄位|目前裝備天賦|第\s*1\s*格[：:]/;
 const MTK_PANEL_RE = /修練面板|外設裝備商店|修練狀態面板|成就圖鑑|天賦面板|天賦系統|天賦配置|已解鎖欄位|目前裝備天賦/;
 
@@ -834,13 +835,15 @@ async function handleIngestChannel(request, env) {
   try {
     await ensureSchema(env.DB);
     // 1. Register submitted aliases SAFELY: NEVER auto-merge two already-existing players with real data!
-    // (Prevents false merges if someone views another player's panel via reply/mention.)
+    // Also clean any blocked bot-name aliases (e.g. ManiaToolkit) left over from legacy collector versions.
+    await env.DB.prepare("DELETE FROM player_aliases WHERE lower(alias) IN ('maniatoolkit','bot','system','admin')").run();
     if (rawAliases) {
       const entries = Object.entries(rawAliases).slice(0, 50);
       for (const [al, tgt] of entries) {
         const fromId = normalizePlayerId(al);
         const toId = normalizePlayerId(tgt);
         if (!fromId || !toId || fromId.toLowerCase() === toId.toLowerCase()) continue;
+        if (BLOCKED_ALIASES.has(fromId.toLowerCase()) || BLOCKED_ALIASES.has(toId.toLowerCase())) continue;
         const [fromRow, toRow] = await Promise.all([
           env.DB.prepare('SELECT id, total_pp, state_json FROM players WHERE lower(id) = lower(?) LIMIT 1').bind(fromId).first(),
           env.DB.prepare('SELECT id, total_pp, state_json FROM players WHERE lower(id) = lower(?) LIMIT 1').bind(toId).first()
@@ -883,7 +886,10 @@ async function handleIngestChannel(request, env) {
         skipped++;
         continue;
       }
-      const detectedName = String(it?.playerId || '').trim() || extractPlayerFromText(text);
+      // ALWAYS trust the player name printed inside the bot message text FIRST!
+      // Only fall back to collector-supplied playerId for Dan challenges (which have no player name in body).
+      const textName = extractPlayerFromText(text);
+      const detectedName = textName || String(it?.playerId || '').trim();
       const pid = await resolveAlias(env.DB, detectedName, aliasMap);
       if (!pid) {
         skipped++;
@@ -1218,12 +1224,14 @@ async function handleImportAll(request, env) {
       if (stmts.length) await runChunked(stmts);
 
       // Keep restored player IDs protected from being overwritten by alias list below
+      await env.DB.prepare("DELETE FROM player_aliases WHERE lower(alias) IN ('maniatoolkit','bot','system','admin')").run();
       const restoredLower = new Set(restoredIds.map(x => x.toLowerCase()));
       if (Array.isArray(body.aliases) && body.aliases.length) {
         for (const a of body.aliases.slice(0, 500)) {
           const al = normalizePlayerId(a?.alias);
           const tgt = normalizePlayerId(a?.targetId);
           if (!al || !tgt || al.toLowerCase() === tgt.toLowerCase()) continue;
+          if (BLOCKED_ALIASES.has(al.toLowerCase()) || BLOCKED_ALIASES.has(tgt.toLowerCase())) continue;
           if (restoredLower.has(al.toLowerCase()) && restoredLower.has(tgt.toLowerCase())) continue;
           await mergePlayerAlias(env.DB, al, tgt, Number(a.updatedAt || now) || now);
           aCount++;
