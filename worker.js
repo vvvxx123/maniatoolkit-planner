@@ -833,15 +833,28 @@ async function handleIngestChannel(request, env) {
 
   try {
     await ensureSchema(env.DB);
-    // 1. Register & auto-merge any submitted nickname aliases FIRST (eradicates nickname/ID split!)
+    // 1. Register submitted aliases SAFELY: NEVER auto-merge two already-existing players with real data!
+    // (Prevents false merges if someone views another player's panel via reply/mention.)
     if (rawAliases) {
       const entries = Object.entries(rawAliases).slice(0, 50);
       for (const [al, tgt] of entries) {
-        const merged = await mergePlayerAlias(env.DB, al, tgt, now);
+        const fromId = normalizePlayerId(al);
+        const toId = normalizePlayerId(tgt);
+        if (!fromId || !toId || fromId.toLowerCase() === toId.toLowerCase()) continue;
+        const [fromRow, toRow] = await Promise.all([
+          env.DB.prepare('SELECT id, total_pp, state_json FROM players WHERE lower(id) = lower(?) LIMIT 1').bind(fromId).first(),
+          env.DB.prepare('SELECT id, total_pp, state_json FROM players WHERE lower(id) = lower(?) LIMIT 1').bind(toId).first()
+        ]);
+        const fromHasRealData = !!(fromRow && (Number(fromRow.total_pp || 0) > 0 || String(fromRow.state_json || '').length > 500));
+        const toHasRealData = !!(toRow && (Number(toRow.total_pp || 0) > 0 || String(toRow.state_json || '').length > 500));
+        if (fromHasRealData && toHasRealData) {
+          // Guardrail: two established distinct players cannot be auto-merged by collector aliases!
+          continue;
+        }
+        const merged = await mergePlayerAlias(env.DB, fromId, toId, now);
         if (merged) {
           mergedCount++;
-          const cleanTgt = normalizePlayerId(tgt);
-          if (cleanTgt) playersTouched.add(cleanTgt);
+          playersTouched.add(toId);
         }
       }
     }
@@ -1170,6 +1183,7 @@ async function handleImportAll(request, env) {
 
     if (Array.isArray(body.players) && body.players.length) {
       const stmts = [];
+      const restoredIds = [];
       for (const p of body.players.slice(0, 300)) {
         const id = normalizePlayerId(p?.id);
         if (!id) continue;
@@ -1181,6 +1195,7 @@ async function handleImportAll(request, env) {
         const rk = Number(p.rankedCount ?? stObj.rankedCount ?? 0) || 0;
         const ach = Number(p.achDone ?? stObj.achDone ?? 0) || 0;
         const upd = Number(p.updatedAt || now) || now;
+        restoredIds.push(id);
         stmts.push(
           env.DB.prepare(`
             INSERT INTO players (id, display_name, pin_hash, pin_salt, state_json, total_pp, ranked_count, ach_done, updated_at)
@@ -1194,12 +1209,27 @@ async function handleImportAll(request, env) {
               updated_at = excluded.updated_at
           `).bind(id, dn, stJson, tpp, rk, ach, upd)
         );
+        // Purge any poisoned alias, pending identity, or cross-contaminated ingest_queue rows for restored players!
+        stmts.push(env.DB.prepare('DELETE FROM player_aliases WHERE lower(alias) = lower(?)').bind(id));
+        stmts.push(env.DB.prepare('DELETE FROM pending_identities WHERE lower(raw_id) = lower(?)').bind(id));
+        stmts.push(env.DB.prepare('DELETE FROM ingest_queue WHERE lower(player_id) = lower(?)').bind(id));
         pCount++;
       }
       if (stmts.length) await runChunked(stmts);
-    }
 
-    if (Array.isArray(body.aliases) && body.aliases.length) {
+      // Keep restored player IDs protected from being overwritten by alias list below
+      const restoredLower = new Set(restoredIds.map(x => x.toLowerCase()));
+      if (Array.isArray(body.aliases) && body.aliases.length) {
+        for (const a of body.aliases.slice(0, 500)) {
+          const al = normalizePlayerId(a?.alias);
+          const tgt = normalizePlayerId(a?.targetId);
+          if (!al || !tgt || al.toLowerCase() === tgt.toLowerCase()) continue;
+          if (restoredLower.has(al.toLowerCase()) && restoredLower.has(tgt.toLowerCase())) continue;
+          await mergePlayerAlias(env.DB, al, tgt, Number(a.updatedAt || now) || now);
+          aCount++;
+        }
+      }
+    } else if (Array.isArray(body.aliases) && body.aliases.length) {
       for (const a of body.aliases.slice(0, 500)) {
         const al = normalizePlayerId(a?.alias);
         const tgt = normalizePlayerId(a?.targetId);
