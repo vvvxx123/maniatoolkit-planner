@@ -20,8 +20,8 @@ const CORS_HEADERS = {
 
 const AUTO_UNCLAIMED_SALT = 'AUTO_UNCLAIMED';
 const BLOCKED_ALIASES = new Set(['maniatoolkit', 'bot', 'system', 'admin']);
-const MTK_SIG_RE = /模擬成績|段位挑戰|瓶頸診斷|建議補強|內建4K解析|修練面板|修練狀態面板|外設裝備商店|成就圖鑑|SunnySR|九大實力指標|九大外設清單|天賦面板|天賦系統|天賦配置|已解鎖欄位|目前裝備天賦|第\s*1\s*格[：:]/;
-const MTK_PANEL_RE = /修練面板|外設裝備商店|修練狀態面板|成就圖鑑|天賦面板|天賦系統|天賦配置|已解鎖欄位|目前裝備天賦/;
+const MTK_SIG_RE = /模擬成績|段位挑戰|瓶頸診斷|建議補強|內建4K解析|修練面板|修練狀態面板|外設裝備商店|精密調校模塊|成就圖鑑|SunnySR|九大實力指標|九大外設清單|天賦面板|天賦系統|天賦配置|已解鎖欄位|目前裝備天賦|第\s*1\s*格[：:]/;
+const MTK_PANEL_RE = /修練面板|外設裝備商店|精密調校模塊|修練狀態面板|成就圖鑑|天賦面板|天賦系統|天賦配置|已解鎖欄位|目前裝備天賦/;
 
 function jsonResp(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -75,6 +75,7 @@ function extractPlayerFromText(text) {
     /🏋️?\s*([^\n\[「]{1,32}?)\s*(?:\[[^\]]+\]\s*)?的修練面板/,
     /📋?\s*([^\n\[「]{1,32}?)\s*(?:\[[^\]]+\]\s*)?的修練狀態面板/,
     /🛒?\s*([^\n「]{1,32}?)\s*的外設裝備商店/,
+    /⚙️?\s*([^\n\[「]{1,32}?)\s*(?:\[[^\]]+\]\s*)?的精密調校模塊/,
     /🏅?\s*([^\n\[「]{1,32}?)\s*(?:\[[^\]]+\]\s*)?的成就圖鑑/,
     /🧬?\s*([^\n\[「]{1,32}?)\s*(?:\[[^\]]+\]\s*)?的天賦/
   ];

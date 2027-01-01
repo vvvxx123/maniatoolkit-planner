@@ -323,6 +323,7 @@
           </span>
         </h2>
         <div id="stats-editor"></div>
+        <div id="tuning-editor" style="margin-top:10px;"></div>
         <div id="tp-advice" class="note" style="margin-top:10px;border-left-color:var(--green);background:rgba(16,185,129,.1);"></div>
         <div id="gp-advice" class="note warn"></div>
       </div>
@@ -448,7 +449,7 @@
       <div class="card">
         <h2>📥 直接貼上 ManiaToolkit 結算 / 修練 / 外設 / 天賦 / 段位</h2>
         <div class="note" style="margin-bottom:10px;">
-          支援一次貼上<b>修練狀態面板（最高優先權，直接強制同步總 PP / TP / GP / 成就 / 次數）</b>、<b>多筆結算訊息</b>（不用管先後順序，自動防重複＆自動排序）、<b>修練面板</b>、<b>外設裝備商店</b>、<b>天賦面板</b>與<b>段位挑戰</b>：
+          支援一次貼上<b>修練狀態面板（最高優先權，直接強制同步總 PP / TP / GP / 成就 / 次數）</b>、<b>多筆結算訊息</b>（不用管先後順序，自動防重複＆自動排序）、<b>修練面板</b>、<b>外設裝備商店</b>、<b>精密調校模塊</b>、<b>天賦面板</b>與<b>段位挑戰</b>：
           <br>1. 貼入「📋 修練狀態面板」時，不論是否與舊結算混貼，皆<b>以狀態面板為最高基準</b>覆寫最新進度
           <br>2. 自動過濾重複成績；單獨貼舊結算補登 PB 時不倒退總 PP / GP
           <br>3. 不計分圖（Loved / Graveyard）僅進實測校準，不污染 Ranked BP 榜
@@ -713,6 +714,32 @@ const STAT_MAP = Object.fromEntries(STATS.map(s => [s.key, s]));
 // Peripheral power bonus by star (0..4): confirmed 1★ +1.0, 2★ +2.5, 3★ +4.5, 4★ +7.0
 const PERIPH_BONUS = [0, 1.0, 2.5, 4.5, 7.0];
 const PERIPH_COST  = [0, 100, 200, 350, 750];
+
+// Precision Tuning Modules (unlocked at 36/36★ peripherals; exact formula verified Lv.0..3: maxVal * sqrt(lv / 20), cost = 30 + 15 * lv)
+const TUNING_MAX_LV = 20;
+const TUNING_MODULES = [
+  { key:'polling',   name:'回報率超頻', short:'回報率', maxVal:25,   dec:1, prefix:'',  desc:'負面隨機波動縮減' },
+  { key:'switches',  name:'軸體精調',   short:'軸體',   maxVal:15,   dec:1, prefix:'',  desc:'高速／DT／疊鍵能力缺口懲罰減輕' },
+  { key:'judgement', name:'判定校準',   short:'判定',   maxVal:0.35, dec:3, prefix:'+', desc:'高 OD／HR／高 LN 準度容錯' },
+  { key:'resonance', name:'桌面共鳴',   short:'共鳴',   maxVal:12,   dec:1, prefix:'+', desc:'外設基礎加成乘算' }
+];
+const TUNING_MAP = Object.fromEntries(TUNING_MODULES.map(m => [m.key, m]));
+function getTuningLevel(key) {
+  return Math.max(0, Math.min(TUNING_MAX_LV, Math.floor(Number(state?.tuning?.[key]) || 0)));
+}
+function getTuningBonus(key, lvOverride = null) {
+  const m = TUNING_MAP[key];
+  if (!m) return 0;
+  const lv = Math.max(0, Math.min(TUNING_MAX_LV, Number(lvOverride != null ? lvOverride : getTuningLevel(key)) || 0));
+  return m.maxVal * Math.sqrt(lv / TUNING_MAX_LV);
+}
+function getTuningCost(lv) {
+  const l = Math.max(0, Math.min(TUNING_MAX_LV - 1, Math.floor(Number(lv) || 0)));
+  return 30 + 15 * l;
+}
+function isAllPeriphMax(periphsObj = state?.periphs) {
+  return STATS.every(s => (Number(periphsObj?.[s.key]) || 0) >= 4);
+}
 
 const TALENTS = [
   { id:'none', name:'（無裝備）', cat:'—', desc:'未選擇天賦。' },
@@ -1092,6 +1119,7 @@ function getDefaultState() {
     talents: ['none', 'none', 'none'],
     stats: { ACC:30, SPD:30, STA:30, JACK:30, CRD:30, REL:30, TECH:30, CON:30, FOC:30 },
     periphs: { ACC:0, SPD:0, STA:0, JACK:0, CRD:0, REL:0, TECH:0, CON:0, FOC:0 },
+    tuning: { polling:0, switches:0, judgement:0, resonance:0 },
     dans: [
       // === 常規段位 1–18 段（全 Signicial 系列：1–10 段 Regular + 11–15 段 Alt + 16–18 段 Extra）===
       { id:'reg_1',  tier:1,  name:'常規 1段（1st Dan｜Signicial）', bid:'5031831', sunny:3.11, od:7.5, targetAcc:96.0, bestAcc:0, core:['TECH','STA'], lenSec:426, lenStr:'7:06', isLN:false, tag:'技 / 耐力 / 雙押切 (OD 7.5)', msd:'總 14.7 ｜ 技巧 14.4 · 耐力 14.3 · 雙押切 14.2 · 切 13.4 · 大疊 9.5 · 三押切 7.8', weights:{ TECH:0.24, STA:0.23, SPD:0.20, ACC:0.12, CON:0.10, FOC:0.06, JACK:0.05 } },
@@ -1140,7 +1168,7 @@ function getDefaultState() {
 }
 
 const STORAGE_KEY = 'maniatoolkit_dashboard_pages_v1';
-const MODEL_VER = 26;
+const MODEL_VER = 27;
 let state = loadState();
 function isStatsAnchored(st = state) {
   if (!st || !st.stats) return false;
@@ -1677,6 +1705,13 @@ function mergeLoadedState(parsed) {
   if (!Array.isArray(merged.panelSnapshots)) merged.panelSnapshots = [];
   if (!Array.isArray(merged.danHistory)) merged.danHistory = [];
   if (!merged.statUpdatedAt || typeof merged.statUpdatedAt !== 'object') merged.statUpdatedAt = {};
+  const cleanTuning = { polling: 0, switches: 0, judgement: 0, resonance: 0 };
+  if (merged.tuning && typeof merged.tuning === 'object') {
+    for (const k of Object.keys(cleanTuning)) {
+      cleanTuning[k] = Math.max(0, Math.min(TUNING_MAX_LV, Math.floor(Number(merged.tuning[k]) || 0)));
+    }
+  }
+  merged.tuning = cleanTuning;
   dedupeState(merged);
   return merged;
 }
@@ -1767,10 +1802,11 @@ function getEffectiveStats(ctx = { isV2:true, isDT:false, isHR:false, lenSec:240
   const base = {};
   const withPeriph = {};
   const withTalent = {};
+  const resMult = 1.0 + getTuningBonus('resonance') / 100.0;
   for (const s of STATS) {
     const k = s.key;
     base[k] = Number(state.stats[k]) || 0;
-    const pb = PERIPH_BONUS[Math.min(4, Math.max(0, state.periphs[k] || 0))];
+    const pb = PERIPH_BONUS[Math.min(4, Math.max(0, state.periphs[k] || 0))] * resMult;
     withPeriph[k] = base[k] + pb;
     let tb = 0;
     if (ctx.isV2 && hasTalent('v2judge') && (k === 'ACC' || k === 'REL')) tb += 4.5;
@@ -1857,16 +1893,24 @@ function rawPredictA320(mapObj, opts = {}) {
 
   const val = calcVal(mapObj.sun, mod);
   const gap = val - effPower + lenAdj;
-  const over = Math.max(0, gap - 1.0);
+  // Precision Tuning: 軸體精調 (reduces positive capability-gap penalty on DT / JACK / SPD / high-SR charts)
+  const swFrac = getTuningBonus('switches') / 100.0;
+  const swWeight = (isDT || core.includes('JACK') || core.includes('SPD')) ? 1.0 : ((mapObj.sun || 0) >= 6.8 ? 0.5 : 0.0);
+  const effGap = gap > 0 ? gap * (1.0 - swFrac * swWeight) : gap;
+  const over = Math.max(0, effGap - 1.0);
   // V25 412-play exact-PERIPH multi-player calibrated curve (Playable MAE 0.989%, PP MAE 44.4 pp, HR MAE 0.51%)
-  let a320 = 0.952 - 0.0040 * gap - (0.00018 * over * over) / (1.0 + over / 50.0);
+  let a320 = 0.952 - 0.0040 * effGap - (0.00018 * over * over) / (1.0 + over / 50.0);
 
+  // Precision Tuning: 判定校準 (high OD / HR / high LN accuracy tolerance, up to +0.35%)
+  const jdgBonus = getTuningBonus('judgement') / 100.0;
+  const jdgScale = (isHR || lnPct >= 45 || (mapObj.od || 8.0) >= 8.5) ? 1.0 : (lnPct >= 30 ? 0.7 : 0.0);
   // Soft ceiling based on ACC (V26 calibrated through ACC=75/eff=82 + AccOCD: Street-Phi 99.20%, FLN 99.08%)
   const accSlope = eff.ACC < 63 ? 0.00016 : 0.00052;
-  const accCeil = Math.min(0.995, 0.977 + (eff.ACC - 63) * accSlope + (!isV2 ? 0.004 : 0) + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0018 : 0));
+  const accCeil = Math.min(0.996, 0.977 + (eff.ACC - 63) * accSlope + (!isV2 ? 0.004 : 0) + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0018 : 0) + jdgBonus * jdgScale * 0.5);
   if (a320 > accCeil - 0.015) {
     a320 = accCeil - 0.015 * Math.exp(-(a320 - (accCeil - 0.015)) / 0.015);
   }
+  if (jdgBonus > 0 && jdgScale > 0) a320 += jdgBonus * jdgScale;
   // HR tight window MA ratio penalty (V26 calibrated across ACC=50..75 A/B pairs: gentle accShield prevents high-ACC HR over-optimism)
   if (isHR) {
     const accShield = Math.max(0.72, 1.0 - Math.max(0, eff.ACC - 63) / 180.0);
@@ -2256,10 +2300,12 @@ function predictMap(mapObj, isTenPull = false) {
   }
   meanA320 = Math.max(0.55, Math.min(0.996, meanA320));
 
-  // Ceiling-compressed 10-pull upside: narrows smoothly as meanA320 approaches accCeil (matches 98.3% +0.36% vs 95.1% +1.17%)
+  // Ceiling-compressed 10-pull upside + Precision Tuning 回報率超頻 (reduces negative random variance)
+  const pollFrac = getTuningBonus('polling') / 100.0;
+  if (pollFrac > 0) meanA320 = Math.min(0.996, meanA320 + sigma * 0.28 * pollFrac);
   const headroomScale = Math.max(0.24, Math.min(1.0, (accCeil - meanA320 + 0.004) / 0.036));
   const rollBoost = Math.min(0.020, sigma * 1.54 * headroomScale * (hasTalent('hunter') ? 1.25 : 1.0));
-  const negMult = hasTalent('bigheart') ? 0.60 : 1.20;
+  const negMult = (hasTalent('bigheart') ? 0.60 : 1.20) * (1.0 - pollFrac);
   const a320 = Math.max(0.55, Math.min(0.997, meanA320 + (isTenPull ? rollBoost : 0)));
   const a320Low = Math.max(0.55, meanA320 - sigma * negMult);
   const a320High = Math.min(0.997, meanA320 + rollBoost);
@@ -2384,16 +2430,23 @@ function predictDan(d, isHighRoll = false, statOverride = null, periphOverride =
 
   const val = 10.8 * d.sunny - 8.65;
   const gap = val - effPower + lenPen + odPen;
-  const over = Math.max(0, gap - 1.0);
+  const swFracD = getTuningBonus('switches') / 100.0;
+  const effGapD = gap > 0 ? gap * (1.0 - swFracD * (d.isLN ? 0.25 : 1.0)) : gap;
+  const over = Math.max(0, effGapD - 1.0);
   // Decoupled from noisy normal-map personal calib (prevents low-sample Rice/LN outliers from causing false Dan passes)
   // Calibrated across 6 players (Gamma/Delta/Epsilon & Yume/Yokaze/Telassium) with exact a320 -> V2/V1 shifts
   const baseA320 = d.isLN ? 0.9542 : 0.9500;
-  let a320 = baseA320 - 0.0038 * gap - (0.00018 * over * over) / (1.0 + over / 32.0);
+  let a320 = baseA320 - 0.0038 * effGapD - (0.00018 * over * over) / (1.0 + over / 32.0);
+  const jdgBonusD = getTuningBonus('judgement') / 100.0;
+  const jdgScaleD = (d.isLN || (d.od || 8.0) >= 8.5) ? 1.0 : 0.4;
   const accSlopeD = eff.ACC < 63 ? 0.00010 : 0.00055;
-  const accCeil = Math.min(0.994, 0.978 + (eff.ACC - 63) * accSlopeD + (!d.isLN ? 0.004 : 0) + (hasTalent('v2judge') && d.isLN ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0));
+  const accCeil = Math.min(0.996, 0.978 + (eff.ACC - 63) * accSlopeD + (!d.isLN ? 0.004 : 0) + (hasTalent('v2judge') && d.isLN ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0) + jdgBonusD * jdgScaleD * 0.5);
   if (a320 > accCeil - 0.015) {
     a320 = accCeil - 0.015 * Math.exp(-(a320 - (accCeil - 0.015)) / 0.015);
   }
+  if (jdgBonusD > 0) a320 += jdgBonusD * jdgScaleD;
+  const pollFracD = getTuningBonus('polling') / 100.0;
+  if (pollFracD > 0) a320 += 0.0032 * pollFracD;
   if (hasTalent('v2judge') && d.isLN) a320 += 0.0015;
   if (hasTalent('accocd')) a320 += 0.0018;
   if (hasTalent('metro')) a320 += (d.isLN ? 0.0015 : 0.0026);
@@ -2882,14 +2935,16 @@ function renderStatsEditor() {
   };
   const effAll = getEffectiveStats(ctxMap[ctxSel] || ctxMap.V2);
 
+  const resMultDisp = 1.0 + getTuningBonus('resonance') / 100.0;
   const container = document.getElementById('stats-editor');
   container.innerHTML = STATS.map(s => {
     const lv = state.stats[s.key];
     const st = state.periphs[s.key];
     const starsHtml = [1, 2, 3, 4].map(i =>
-      `<span class="star ${i <= st ? 'on' : ''}" data-pstat="${s.key}" data-pstar="${i}" title="設為 ${i} 階 (+${PERIPH_BONUS[i]})">★</span>`
+      `<span class="star ${i <= st ? 'on' : ''}" data-pstat="${s.key}" data-pstar="${i}" title="設為 ${i} 階 (+${(PERIPH_BONUS[i]*resMultDisp).toFixed(2)})">★</span>`
     ).join('');
     const nextCost = st < 4 ? `${PERIPH_COST[st + 1]} GP` : 'MAX';
+    const effPB = PERIPH_BONUS[st] * resMultDisp;
     return `
       <div class="stat-row" title="${s.desc}">
         <div class="stat-name">
@@ -2899,12 +2954,51 @@ function renderStatsEditor() {
         <input type="range" min="1" max="100" value="${lv}" data-rstat="${s.key}" />
         <input type="number" min="1" max="100" value="${lv}" data-nstat="${s.key}" style="width:54px;padding:3px 5px;text-align:center;" />
         <div class="stars">${starsHtml}</div>
-        <div class="eff-pill" title="基礎 ${lv} + 外設 ${PERIPH_BONUS[st]} + 天賦 ${(effAll.withTalent[s.key]-effAll.withPeriph[s.key]).toFixed(1)}">
+        <div class="eff-pill" title="基礎 ${lv} + 外設 ${effPB.toFixed(2)}${resMultDisp > 1 ? ` (含共鳴 +${getTuningBonus('resonance').toFixed(1)}%)` : ''} + 天賦 ${(effAll.withTalent[s.key]-effAll.withPeriph[s.key]).toFixed(1)}">
           實戰 ${effAll.withTalent[s.key].toFixed(1)}
         </div>
       </div>
     `;
   }).join('');
+
+  // Precision Tuning Modules editor (visible once 36/36★ peripherals unlocked or any module > Lv.0)
+  const tuningEl = document.getElementById('tuning-editor');
+  if (tuningEl) {
+    const sumTuningLv = TUNING_MODULES.reduce((acc, m) => acc + getTuningLevel(m.key), 0);
+    if (isAllPeriphMax() || sumTuningLv > 0) {
+      tuningEl.style.display = 'block';
+      tuningEl.innerHTML = `
+        <div style="border-top:1px solid var(--border);padding-top:10px;">
+          <div class="flex-row" style="justify-content:space-between;margin-bottom:6px;">
+            <strong style="font-size:13px;color:var(--cyan);">⚙️ 精密調校模塊（${sumTuningLv} / 80 級）</strong>
+            <span style="font-size:11.5px;color:var(--muted);">滿階外設解鎖｜上限 × √(Lv/20)</span>
+          </div>
+          ${TUNING_MODULES.map(m => {
+            const lv = getTuningLevel(m.key);
+            const curVal = getTuningBonus(m.key, lv);
+            const nextVal = lv < TUNING_MAX_LV ? getTuningBonus(m.key, lv + 1) : curVal;
+            const costTxt = lv < TUNING_MAX_LV ? `${getTuningCost(lv)} GP` : 'MAX';
+            return `
+              <div class="stat-row" style="grid-template-columns:138px 1fr 54px 112px;" title="${m.desc}${lv < TUNING_MAX_LV ? `｜下級 ${m.prefix}${nextVal.toFixed(m.dec)}%（${costTxt}）` : '｜已滿級'}">
+                <div class="stat-name">
+                  ${m.name}
+                  <small>${m.desc.slice(0, 12)} (${costTxt})</small>
+                </div>
+                <input type="range" min="0" max="${TUNING_MAX_LV}" value="${lv}" data-rtune="${m.key}" />
+                <input type="number" min="0" max="${TUNING_MAX_LV}" value="${lv}" data-ntune="${m.key}" style="width:54px;padding:3px 5px;text-align:center;" />
+                <div class="eff-pill" style="text-align:center;">
+                  ${m.prefix}${curVal.toFixed(m.dec)}%
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    } else {
+      tuningEl.style.display = 'none';
+      tuningEl.innerHTML = '';
+    }
+  }
 
   // Dynamic Sequential Top-3 TP Upgrade Recommendation (allows consecutive same-stat picks!)
   const tpRank = getDanUpgradeRanking(state.dans);
@@ -2952,7 +3046,30 @@ function renderStatsEditor() {
       `🛒 <b>CP 值最高外設升級建議</b>：優先升 <b>${top.periph}（${top.key} ${top.zh}）</b> ${top.st}★→${top.st + 1}★（需 <code>${top.cost} GP</code>，戰力 +${top.gain.toFixed(1)}，雙段位合計預估 +${top.danGain.toFixed(2)}%，${diffGP === 0 ? '<span style="color:#34d399;">目前 GP 已足夠！</span>' : `還差 ${diffGP} GP`}）` +
       (upgradable[1] ? `<br><span style="font-size:12px;">其次：<b>${upgradable[1].periph}（${upgradable[1].key}，${upgradable[1].cost} GP）</b>` + (upgradable[2] ? ` → <b>${upgradable[2].periph}（${upgradable[2].key}，${upgradable[2].cost} GP）</b>` : '') + `</span>` : '');
   } else {
-    document.getElementById('gp-advice').innerHTML = `👑 <b>外設已全數 36 / 36 滿階！</b>`;
+    const sumTuningLv = TUNING_MODULES.reduce((acc, m) => acc + getTuningLevel(m.key), 0);
+    const prioW = { resonance: 1.25, judgement: 1.22, switches: 1.08, polling: 0.92 };
+    const tuneCands = TUNING_MODULES
+      .filter(m => getTuningLevel(m.key) < TUNING_MAX_LV)
+      .map(m => {
+        const lv = getTuningLevel(m.key);
+        const cost = getTuningCost(lv);
+        const curV = getTuningBonus(m.key, lv);
+        const nxtV = getTuningBonus(m.key, lv + 1);
+        const relGain = (Math.sqrt((lv + 1) / TUNING_MAX_LV) - Math.sqrt(lv / TUNING_MAX_LV));
+        const roi = (relGain * (prioW[m.key] || 1)) / cost;
+        return { ...m, lv, cost, curV, nxtV, roi };
+      })
+      .sort((a, b) => b.roi - a.roi || a.cost - b.cost);
+    if (tuneCands.length) {
+      const top = tuneCands[0];
+      const diffGP = Math.max(0, top.cost - state.gp);
+      document.getElementById('gp-advice').innerHTML =
+        `👑 <b>外設 36/36 滿階！⚙️ 精密調校 CP 值推薦（${sumTuningLv}/80 級）</b>：<br>` +
+        `優先升 <b>${top.name}</b> Lv.${top.lv}→${top.lv + 1}（需 <code>${top.cost} GP</code>，${top.prefix}${top.curV.toFixed(top.dec)}% → <b>${top.prefix}${top.nxtV.toFixed(top.dec)}%</b>，${diffGP === 0 ? '<span style="color:#34d399;">目前 GP 已足夠！</span>' : `還差 ${diffGP} GP`}）` +
+        (tuneCands[1] ? `<br><span style="font-size:12px;">其次：<b>${tuneCands[1].name} Lv.${tuneCands[1].lv}→${tuneCands[1].lv + 1}（${tuneCands[1].cost} GP）</b>` + (tuneCands[2] ? ` → <b>${tuneCands[2].name} Lv.${tuneCands[2].lv}→${tuneCands[2].lv + 1}（${tuneCands[2].cost} GP）</b>` : '') + `｜💡 開根號曲線前期效益最高，建議四項分層齊升！</span>` : '');
+    } else {
+      document.getElementById('gp-advice').innerHTML = `👑 <b>外設 36/36 ＋ 精密調校 80/80 全滿畢業！</b>`;
+    }
   }
 
   renderRadar(effAll);
@@ -3496,6 +3613,36 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
       }
     }
     logs.push(`🖥️ 已同步外設裝備 <b>${periphHits} 項星數</b>（總階數 ${Object.values(state.periphs).reduce((a,b)=>a+b,0)}/36${isLatestPeriph ? '' : '｜歷史錨點'}）！`);
+    updated++;
+  }
+
+  // 1b-2. Check Precision Tuning Modules panel text (e.g. 回報率超頻 Lv.2 / 20 ... 桌面共鳴 Lv.1 / 20)
+  const parsedTuning = { ...(state.tuning || { polling:0, switches:0, judgement:0, resonance:0 }) };
+  let tuningHits = 0;
+  for (const m of TUNING_MODULES) {
+    const tm = raw.match(new RegExp(m.name + '\\s*Lv\\.(\\d+)\\s*\\/\\s*20'));
+    if (tm) {
+      parsedTuning[m.key] = Math.max(0, Math.min(TUNING_MAX_LV, parseInt(tm[1], 10)));
+      tuningHits++;
+    }
+  }
+  if (tuningHits >= 1) {
+    if (!state.tuning || typeof state.tuning !== 'object') state.tuning = { polling:0, switches:0, judgement:0, resonance:0 };
+    const isLatestTuning = tuningHits >= 4 ? upsertPanelSnapshot('tuning', msgTime, { tuning: { ...parsedTuning } }) : true;
+    if (isLatestTuning) {
+      for (const m of TUNING_MODULES) {
+        const tm = raw.match(new RegExp(m.name + '\\s*Lv\\.(\\d+)\\s*\\/\\s*20'));
+        if (tm) {
+          const valLv = Math.max(0, Math.min(TUNING_MAX_LV, parseInt(tm[1], 10)));
+          if (forceOverwrite || msgTime > 0 || valLv >= (state.tuning[m.key] || 0)) state.tuning[m.key] = valLv;
+        }
+      }
+      if (/全外設已滿階/.test(raw) && !isAllPeriphMax()) {
+        for (const s of STATS) state.periphs[s.key] = 4;
+      }
+    }
+    const summary = TUNING_MODULES.map(m => `${m.short} Lv.${state.tuning[m.key] || 0}`).join(' · ');
+    logs.push(`⚙️ 已同步精密調校模塊（${summary}${isLatestTuning ? '' : '｜歷史錨點'}）！`);
     updated++;
   }
 
@@ -4165,6 +4312,14 @@ document.getElementById('stats-editor').addEventListener('click', e => {
     state.periphs[pk] = (state.periphs[pk] === next && next === 1) ? 0 : next;
     renderAll();
   }
+});
+document.getElementById('tuning-editor')?.addEventListener('input', e => {
+  const key = e.target.dataset.rtune || e.target.dataset.ntune;
+  if (!key || !TUNING_MAP[key]) return;
+  if (!state.tuning || typeof state.tuning !== 'object') state.tuning = { polling:0, switches:0, judgement:0, resonance:0 };
+  state.tuning[key] = Math.min(TUNING_MAX_LV, Math.max(0, parseInt(e.target.value, 10) || 0));
+  if (_statRaf) cancelAnimationFrame(_statRaf);
+  _statRaf = requestAnimationFrame(() => { _statRaf = null; renderAll(true); });
 });
 
 // Talents (all 3 slots always accessible; leave slot 3 as 'none' if not unlocked yet)
@@ -5542,6 +5697,15 @@ function evaluateAchievement(a) {
         label: `${s.periph}(${PERIPH_COST[(state.periphs[s.key] || 0) + 1]}GP)`,
         makesMax: (state.periphs[s.key] || 0) === 3
       }));
+      if (isAllPeriphMax()) {
+        for (const m of TUNING_MODULES) {
+          const lv = getTuningLevel(m.key);
+          if (lv < TUNING_MAX_LV) {
+            const c = getTuningCost(lv);
+            upgCosts.push({ cost: c, label: `${m.short}Lv${lv+1}(${c}GP)`, makesMax: true });
+          }
+        }
+      }
       let exactPlan = null;
       if (gp > 0 && gp <= 3000) {
         const dp = new Map([[0, { steps: [], hasMax: hasMaxGear }]]);
@@ -6173,8 +6337,8 @@ function evalTowerSingleCore(opt, floorCtx, core, lnPct, lenSec, statsOverride =
     eff = getEffectiveStats({ isV2, isDT, isHR, lenSec: adjLenSec, lnPct, isTech: core.includes('TECH') }).withTalent;
     calib = getCalibOffset(getCalibContextKey(effMod || 'V2', lnPct));
     meanA320 = base.a320 + calib;
-    const accSlopeM = eff.ACC < 63 ? 0.00016 : 0.00045;
-    const accCeil = Math.min(0.994, 0.977 + (eff.ACC - 63) * accSlopeM + (!isV2 ? 0.004 : 0) + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0018 : 0));
+    const accSlopeM = eff.ACC < 63 ? 0.00016 : 0.00052;
+    const accCeil = Math.min(0.996, 0.977 + (eff.ACC - 63) * accSlopeM + (!isV2 ? 0.004 : 0) + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0018 : 0) + getTuningBonus('judgement') / 200.0);
     if (meanA320 > accCeil - 0.010) {
       meanA320 = accCeil - 0.010 * Math.exp(-(meanA320 - (accCeil - 0.010)) / 0.010);
     }
@@ -6191,6 +6355,11 @@ function evalTowerSingleCore(opt, floorCtx, core, lnPct, lenSec, statsOverride =
     const conScale = Math.max(0.75, Math.min(1.18, 1.0 - (eff.CON - 65) * 0.006));
     let sigma = (0.0022 + Math.max(0, base.gap - 2.0) * 0.00038) * (isDT ? 2.15 : 0.85) * noteScale * conScale;
     if (hasTalent('lnwall') && lnPct >= 30) sigma *= 0.88;
+    const pollFracT = getTuningBonus('polling') / 100.0;
+    if (pollFracT > 0) {
+      v2Acc = Math.min(99.95, v2Acc + sigma * 100.0 * 0.28 * pollFracT);
+      if (v2Acc >= floorCtx.targetAcc) sigma *= (1.0 - pollFracT * 0.5);
+    }
     sigmaPct = sigma * 100.0;
 
     const minPlay = Math.min(eff.ACC, eff.SPD, eff.STA, eff.JACK, eff.CRD, eff.REL, eff.TECH);
