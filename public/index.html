@@ -354,6 +354,7 @@
             </select>
           </div>
           <div id="radar-talent-note" style="font-size:11.5px;color:#c084fc;text-align:center;margin-top:5px;"></div>
+          <div id="pattern-power-strip" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px;padding-top:8px;border-top:1px solid var(--border);"></div>
         </div>
 
         <div class="card">
@@ -1798,15 +1799,20 @@ function calcVal(sunnySR, modStr) {
   if (isDT && hasTalent('overclock')) val -= 2.0;
   return val;
 }
-function getEffectiveStats(ctx = { isV2:true, isDT:false, isHR:false, lenSec:240, lnPct:50 }) {
+// ==================== UNIFIED 3-LAYER SIMULATION ARCHITECTURE ====================
+// Layer 1: Capability & Pattern-Power Engine (Single Source of Truth for stats + peripherals + tuning + talents)
+function getEffectiveStats(ctx = { isV2:true, isDT:false, isHR:false, lenSec:240, lnPct:50 }, override = null) {
+  const srcStats = override?.stats || state.stats;
+  const srcPeriphs = override?.periphs || state.periphs;
+  const resLv = override?.tuning?.resonance != null ? override.tuning.resonance : null;
   const base = {};
   const withPeriph = {};
   const withTalent = {};
-  const resMult = 1.0 + getTuningBonus('resonance') / 100.0;
+  const resMult = 1.0 + getTuningBonus('resonance', resLv) / 100.0;
   for (const s of STATS) {
     const k = s.key;
-    base[k] = Number(state.stats[k]) || 0;
-    const pb = PERIPH_BONUS[Math.min(4, Math.max(0, state.periphs[k] || 0))] * resMult;
+    base[k] = Number(srcStats[k]) || 0;
+    const pb = PERIPH_BONUS[Math.min(4, Math.max(0, srcPeriphs[k] || 0))] * resMult;
     withPeriph[k] = base[k] + pb;
     let tb = 0;
     if (ctx.isV2 && hasTalent('v2judge') && (k === 'ACC' || k === 'REL')) tb += 4.5;
@@ -1827,19 +1833,28 @@ function getEffectiveStats(ctx = { isV2:true, isDT:false, isHR:false, lenSec:240
   return { base, withPeriph, withTalent };
 }
 
-function rawPredictA320(mapObj, opts = {}) {
-  const mod = (mapObj.mod || 'V2').toUpperCase();
-  const isV2 = mod.includes('V2') || opts.forceV2;
-  const isDT = mod.includes('DT') || mod.includes('NC');
-  const isHR = mod.includes('HR');
-  const lenSec = mapObj.lenSec != null ? mapObj.lenSec : parseLenSec(mapObj.len);
-  const lnPct = mapObj.ln != null ? mapObj.ln : 50;
-  const core = mapObj.core && mapObj.core.length >= 2 ? mapObj.core : ['CRD', 'REL'];
-  const eff = getEffectiveStats({ isV2, isDT, isHR, lenSec, lnPct, isTech: core.includes('TECH') }).withTalent;
-
-  const cAvg = (eff[core[0]] + eff[core[1]]) / 2.0;
-  // V24 341-play multi-player calibrated weights (spanning balanced, non-Hexagon, and asymmetric 100/100/20-83 builds):
-  // High-LN charts (>=30% LN) preserve intrinsic CRD/REL dominance even when display core lists JACK/TECH!
+function computeChartWeights({ core = ['CRD', 'REL'], lnPct = 50, lenSec = 240, customWeights = null, isDan = false, isLN = false }) {
+  if (isDan && customWeights) {
+    // Rebalance CON/FOC down to <=3.5% each & reallocate to gameplay axes
+    const w = {};
+    let excess = 0, playSum = 0;
+    for (const [k, wt] of Object.entries(customWeights)) {
+      if (k === 'CON' || k === 'FOC') {
+        const nv = Math.min(wt, 0.035);
+        excess += (wt - nv);
+        w[k] = nv;
+      } else {
+        w[k] = wt;
+        playSum += wt;
+      }
+    }
+    if (playSum > 0 && excess > 0) {
+      for (const k of Object.keys(w)) {
+        if (k !== 'CON' && k !== 'FOC') w[k] += excess * (w[k] / playSum);
+      }
+    }
+    return w;
+  }
   const staW = lenSec <= 120 ? 0.06 : (lenSec >= 360 ? 0.16 : 0.11);
   const wMap = { ACC: 0.08, TECH: 0.11, STA: staW, FOC: 0.04, CON: 0.04, SPD: 0, JACK: 0, CRD: 0, REL: 0 };
   const otherPlayW = lnPct >= 70 ? 0.024 : 0.04;
@@ -1861,57 +1876,146 @@ function rawPredictA320(mapObj, opts = {}) {
   const remCoreW = Math.max(0.20, 1.0 - usedW);
   wMap[core[0]] += remCoreW / 2.0;
   wMap[core[1]] += remCoreW / 2.0;
+  return wMap;
+}
+
+function evaluatePatternPower(eff, spec) {
+  const isDan = spec.mode === 'dan';
+  const isLN = isDan ? !!spec.isLN : (spec.lnPct >= 30);
+  const lnPct = spec.lnPct != null ? spec.lnPct : (isLN ? 72 : 12);
+  const core = spec.core && spec.core.length >= 2 ? spec.core : (isLN ? ['CRD', 'REL'] : ['JACK', 'TECH']);
+  const weights = computeChartWeights({ core, lnPct, lenSec: spec.lenSec || 240, customWeights: spec.customWeights, isDan, isLN });
+
   let effPower = 0, totW = 0;
-  for (const k of Object.keys(wMap)) { effPower += wMap[k] * eff[k]; totW += wMap[k]; }
+  for (const [k, wt] of Object.entries(weights)) {
+    effPower += (eff[k] || 50) * wt;
+    totW += wt;
+  }
   if (totW > 0) effPower /= totW;
 
-  // Core shortboard mitigation from Hexagon talent (0.06 vs 0.11)
-  let minCore = Math.min(eff[core[0]], eff[core[1]]);
-  if (lnPct >= 30) minCore = Math.min(minCore, eff.REL);
-  const shortboardGap = Math.max(0, cAvg - minCore);
-  effPower -= shortboardGap * (hasTalent('hex') ? 0.06 : 0.11);
+  // Core / pattern shortboard drag (mitigated by Hexagon talent)
+  const hexActive = hasTalent('hex');
+  if (isDan) {
+    const keyAxes = Object.keys(weights).filter(k => k !== 'CON' && k !== 'FOC' && k !== 'ACC' && weights[k] >= 0.08);
+    const minAxis = keyAxes.length ? Math.min(...keyAxes.map(k => eff[k] || 50)) : effPower;
+    effPower -= Math.max(0, effPower - minAxis) * (hexActive ? 0.08 : 0.13);
+  } else {
+    const cAvg = (eff[core[0]] + eff[core[1]]) / 2.0;
+    let minCore = Math.min(eff[core[0]], eff[core[1]]);
+    if (lnPct >= 30) minCore = Math.min(minCore, eff.REL);
+    effPower -= Math.max(0, cAvg - minCore) * (hexActive ? 0.06 : 0.11);
+  }
 
-  // Gameplay-wide Rice-scaled extreme shortboard penalty (V24 calibrated: ZERO impact when effPower - minPlay <= 23)
+  // Gameplay-wide Rice-scaled extreme shortboard guard
   const minPlay = Math.min(eff.ACC, eff.SPD, eff.STA, eff.JACK, eff.CRD, eff.REL, eff.TECH);
-  const riceFrac = Math.max(0.0, Math.min(1.0, (100.0 - lnPct) / 100.0));
-  const extRate = 0.05 + 0.40 * riceFrac;
-  const extremeShortPen = Math.max(0, (effPower - minPlay) - 23.0) * extRate * (hasTalent('hex') ? 0.72 : 1.0);
-  effPower -= extremeShortPen;
-  // Asymmetric core imbalance guard (Rice-scaled so high-LN JACK+CRD / TECH+JACK charts don't double-penalize!)
-  const coreDiffMap = Math.abs(eff[core[0]] - eff[core[1]]);
-  effPower -= Math.max(0, coreDiffMap - 20.0) * (0.08 * (0.25 + 0.75 * riceFrac));
-  // LN Wall hold-stamina & multi-finger pressure relief
-  if (hasTalent('lnwall') && lnPct >= 30) effPower += 2.2;
+  const riceFrac = isDan ? (isLN ? 0.28 : 0.88) : Math.max(0.0, Math.min(1.0, (100.0 - lnPct) / 100.0));
+  const extRate = isDan ? (0.10 + 0.72 * riceFrac) : (0.05 + 0.40 * riceFrac);
+  const extThresh = isDan ? 22.0 : 23.0;
+  const extPen = Math.max(0, (effPower - minPlay) - extThresh) * extRate * (hexActive ? 0.72 : 1.0);
+  effPower -= extPen;
 
-  // V25 smooth length, DT, & Full-LN density adjustments (412-play exact-PERIPH calibrated)
-  let lenAdj = 0;
-  if (lenSec <= 120) lenAdj = 0.65;
-  else if (lenSec >= 480) lenAdj = hasTalent('marathon') ? 0.45 : 1.20;
-  else if (lenSec >= 300) lenAdj = hasTalent('marathon') ? 0.15 : 0.50;
-  if (isDT) lenAdj -= 0.30;
-  if (lnPct >= 80) lenAdj += 2.2 * Math.min(1.0, (lnPct - 78.0) / 14.0);
+  // Asymmetric core imbalance guard
+  if (core.length >= 2) {
+    const coreDiff = Math.abs((eff[core[0]] || 50) - (eff[core[1]] || 50));
+    if (isDan) effPower -= Math.max(0, coreDiff - 12.0) * 0.22;
+    else effPower -= Math.max(0, coreDiff - 20.0) * (0.08 * (0.25 + 0.75 * riceFrac));
+  }
+  if (hasTalent('lnwall') && isLN) effPower += 2.2;
 
-  const val = calcVal(mapObj.sun, mod);
-  const gap = val - effPower + lenAdj;
-  // Precision Tuning: 軸體精調 (reduces positive capability-gap penalty on DT / JACK / SPD / high-SR charts)
-  const swFrac = getTuningBonus('switches') / 100.0;
-  const swWeight = (isDT || core.includes('JACK') || core.includes('SPD')) ? 1.0 : ((mapObj.sun || 0) >= 6.8 ? 0.5 : 0.0);
+  return { effPower, weights, extPen };
+}
+
+const PATTERN_ARCHETYPES = [
+  { id:'ln',       label:'🌊 長條 LN',   ctx:{ isV2:true, isDT:false, isHR:false, lenSec:240, lnPct:75, isTech:false }, spec:{ mode:'map', core:['CRD','REL'],   lnPct:75, lenSec:240 } },
+  { id:'rice',     label:'🍚 純 Rice',   ctx:{ isV2:true, isDT:false, isHR:false, lenSec:240, lnPct:5,  isTech:false }, spec:{ mode:'map', core:['SPD','STA'],   lnPct:5,  lenSec:240 } },
+  { id:'jack',     label:'🔨 疊鍵 Jack', ctx:{ isV2:true, isDT:false, isHR:false, lenSec:240, lnPct:5,  isTech:true  }, spec:{ mode:'map', core:['JACK','TECH'], lnPct:5,  lenSec:240 } },
+  { id:'tech',     label:'🧩 技術 Tech', ctx:{ isV2:true, isDT:false, isHR:false, lenSec:240, lnPct:15, isTech:true  }, spec:{ mode:'map', core:['TECH','STA'],  lnPct:15, lenSec:240 } },
+  { id:'dt',       label:'⚡ 高速 DT',   ctx:{ isV2:true, isDT:true,  isHR:false, lenSec:120, lnPct:15, isTech:false }, spec:{ mode:'map', core:['SPD','JACK'],  lnPct:15, lenSec:120 } },
+  { id:'marathon', label:'🏔️ 馬拉松段',  ctx:{ isV2:false,isDT:false, isHR:false, lenSec:540, lnPct:12, isTech:true  }, spec:{ mode:'dan', core:['JACK','TECH'], lnPct:12, lenSec:540, isLN:false, customWeights:{ JACK:0.29, TECH:0.27, SPD:0.16, STA:0.12, ACC:0.08, FOC:0.04, CON:0.04 } } }
+];
+
+function computePatternProfile(override = null) {
+  return PATTERN_ARCHETYPES.map(a => {
+    const eff = getEffectiveStats(a.ctx, override).withTalent;
+    const { effPower, extPen } = evaluatePatternPower(eff, a.spec);
+    return { id: a.id, label: a.label, power: effPower, extPen };
+  });
+}
+
+function calcAccCeil(effAcc, { isV2 = true, isDan = false, isLN = false, jdgBonus = 0, jdgScale = 1 } = {}) {
+  if (isDan) {
+    const accSlopeD = effAcc < 63 ? 0.00010 : 0.00055;
+    return Math.min(0.996, 0.978 + (effAcc - 63) * accSlopeD + (!isLN ? 0.004 : 0) + (hasTalent('v2judge') && isLN ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0) + jdgBonus * jdgScale * 0.5);
+  }
+  const accSlope = effAcc < 63 ? 0.00016 : 0.00052;
+  return Math.min(0.996, 0.977 + (effAcc - 63) * accSlope + (!isV2 ? 0.004 : 0) + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0018 : 0) + jdgBonus * jdgScale * 0.5);
+}
+
+function applySoftCeil(val, ceil, span = 0.015) {
+  return val > ceil - span ? ceil - span * Math.exp(-(val - (ceil - span)) / span) : val;
+}
+
+// Layer 2: Single Shared Simulation Core (used by Maps, Dans, and Tower)
+function simulateChartCore(spec, override = null) {
+  const mode = spec.mode || 'map';
+  const isDan = mode === 'dan';
+  const mod = String(spec.mod || (isDan ? (spec.isLN ? 'V2' : 'NM') : 'V2')).toUpperCase();
+  const isV2 = spec.isV2 != null ? !!spec.isV2 : (isDan ? !!spec.isLN : mod.includes('V2'));
+  const isDT = !isDan && (mod.includes('DT') || mod.includes('NC'));
+  const isHR = !isDan && mod.includes('HR');
+  const lenSec = spec.lenSec != null ? spec.lenSec : (isDan ? 480 : 240);
+  const lnPct = spec.lnPct != null ? spec.lnPct : (isDan ? (spec.isLN ? 72 : 12) : 50);
+  const isLN = isDan ? !!spec.isLN : (lnPct >= 30);
+  const core = spec.core && spec.core.length >= 2 ? spec.core : (isLN ? ['CRD', 'REL'] : ['JACK', 'TECH']);
+  const od = Number(spec.od) || 8.0;
+  const sun = Number(spec.sun) || 0;
+  const notes = Number(spec.notes) || 3000;
+
+  const eff = getEffectiveStats({ isV2, isDT, isHR, lenSec, lnPct, isTech: core.includes('TECH') }, override).withTalent;
+  const { effPower, weights, extPen } = evaluatePatternPower(eff, { ...spec, mode, core, lnPct, lenSec, isLN });
+
+  // Environment / length / OD pressure
+  let envPen = 0;
+  if (isDan) {
+    const lenMin = lenSec / 60;
+    let lenPen = lenMin >= 9 ? 0.85 : lenMin >= 6.5 ? 0.55 : 0.2;
+    if (hasTalent('marathon')) lenPen *= 0.5;
+    if (hasTalent('bigheart')) lenPen *= 0.8;
+    const odPen = (od - 8.0) * Math.max(0.25, 0.9 - (eff.ACC - 63) / 40);
+    envPen = lenPen + odPen;
+  } else {
+    if (lenSec <= 120) envPen = 0.65;
+    else if (lenSec >= 480) envPen = hasTalent('marathon') ? 0.45 : 1.20;
+    else if (lenSec >= 300) envPen = hasTalent('marathon') ? 0.15 : 0.50;
+    if (isDT) envPen -= 0.30;
+    if (lnPct >= 80) envPen += 2.2 * Math.min(1.0, (lnPct - 78.0) / 14.0);
+  }
+
+  const val = isDan ? (10.8 * sun - 8.65) : calcVal(sun, mod);
+  const gap = val - effPower + envPen;
+
+  // Precision Tuning: 軸體精調 (reduces positive capability-gap penalty on DT / JACK / SPD / Regular Dan)
+  const swFrac = getTuningBonus('switches', override?.tuning?.switches) / 100.0;
+  const swWeight = isDan ? (isLN ? 0.25 : 1.0) : ((isDT || core.includes('JACK') || core.includes('SPD')) ? 1.0 : (sun >= 6.8 ? 0.5 : 0.0));
   const effGap = gap > 0 ? gap * (1.0 - swFrac * swWeight) : gap;
   const over = Math.max(0, effGap - 1.0);
-  // V25 412-play exact-PERIPH multi-player calibrated curve (Playable MAE 0.989%, PP MAE 44.4 pp, HR MAE 0.51%)
-  let a320 = 0.952 - 0.0040 * effGap - (0.00018 * over * over) / (1.0 + over / 50.0);
 
-  // Precision Tuning: 判定校準 (high OD / HR / high LN accuracy tolerance, up to +0.35%)
-  const jdgBonus = getTuningBonus('judgement') / 100.0;
-  const jdgScale = (isHR || lnPct >= 45 || (mapObj.od || 8.0) >= 8.5) ? 1.0 : (lnPct >= 30 ? 0.7 : 0.0);
-  // Soft ceiling based on ACC (V26 calibrated through ACC=75/eff=82 + AccOCD: Street-Phi 99.20%, FLN 99.08%)
-  const accSlope = eff.ACC < 63 ? 0.00016 : 0.00052;
-  const accCeil = Math.min(0.996, 0.977 + (eff.ACC - 63) * accSlope + (!isV2 ? 0.004 : 0) + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0018 : 0) + jdgBonus * jdgScale * 0.5);
-  if (a320 > accCeil - 0.015) {
-    a320 = accCeil - 0.015 * Math.exp(-(a320 - (accCeil - 0.015)) / 0.015);
-  }
+  // Core accuracy curve
+  const baseA320 = isDan ? (isLN ? 0.9542 : 0.9500) : 0.952;
+  const linSlope = isDan ? 0.0038 : 0.0040;
+  const overScale = isDan ? 32.0 : 50.0;
+  let a320 = baseA320 - linSlope * effGap - (0.00018 * over * over) / (1.0 + over / overScale);
+
+  // Precision Tuning: 判定校準 (high OD / HR / high LN tolerance) + Soft ACC ceiling
+  const jdgBonus = getTuningBonus('judgement', override?.tuning?.judgement) / 100.0;
+  const jdgScale = isDan
+    ? ((isLN || od >= 8.5) ? 1.0 : 0.4)
+    : ((isHR || lnPct >= 45 || od >= 8.5) ? 1.0 : (lnPct >= 30 ? 0.7 : 0.0));
+  const accCeil = calcAccCeil(eff.ACC, { isV2, isDan, isLN, jdgBonus, jdgScale });
+  a320 = applySoftCeil(a320, accCeil, 0.015);
   if (jdgBonus > 0 && jdgScale > 0) a320 += jdgBonus * jdgScale;
-  // HR tight window MA ratio penalty (V26 calibrated across ACC=50..75 A/B pairs: gentle accShield prevents high-ACC HR over-optimism)
+
+  // HR tight window MA ratio penalty (V26 calibrated accShield)
   if (isHR) {
     const accShield = Math.max(0.72, 1.0 - Math.max(0, eff.ACC - 63) / 180.0);
     const rawHrBase = Math.max(0.0085, Math.min(0.0200, 0.0120 + (gap + 4.0) * 0.00015));
@@ -1919,21 +2023,61 @@ function rawPredictA320(mapObj, opts = {}) {
     if (hasTalent('surgeon')) hrAccDrop *= 0.62;
     a320 -= hrAccDrop;
   }
-  // Complete 19-talent mitigation & spread-reduction bonuses (hunter is pure 10-pull upside + GP, zero fake mean boost)
-  if (hasTalent('v2judge') && isV2) a320 += 0.0016;
-  if (hasTalent('accocd')) a320 += 0.0015;
-  if (hasTalent('shortburst') && lenSec <= 120) a320 += 0.0022;
-  if (hasTalent('metro')) a320 += (core.includes('TECH') ? 0.0015 : 0.0028);
-  if (hasTalent('reader') && (core.includes('TECH') || gap > 1.5)) a320 += (core.includes('TECH') ? 0.0032 : 0.0018);
-  if (hasTalent('jackbeast') && core.includes('JACK')) a320 += 0.0024;
-  if (hasTalent('speedeng') && (isDT || (mapObj.sun || 0) >= 6.8 || core.includes('SPD'))) a320 += 0.0022;
-  if (hasTalent('invhand') && lnPct >= 30) a320 += 0.0030;
-  if (hasTalent('feather') && lnPct >= 30 && isV2) a320 += 0.0030;
-  if (hasTalent('lnwall') && lnPct >= 30) a320 += 0.0012;
-  if (hasTalent('bigheart') && gap > 2.0) a320 += 0.0024;
-  if (hasTalent('surgeon') && !isHR && (mapObj.od || 0) >= 8.5) a320 += 0.0022;
 
-  return { a320: Math.max(0.61, Math.min(0.997, a320)), val, effPower, gap };
+  // Unified 19-talent mitigation & spread-reduction bonuses
+  if (hasTalent('v2judge') && isV2) a320 += isDan ? 0.0015 : 0.0016;
+  if (hasTalent('accocd')) a320 += isDan ? 0.0018 : 0.0015;
+  if (hasTalent('shortburst') && !isDan && lenSec <= 120) a320 += 0.0022;
+  if (hasTalent('metro')) a320 += isDan ? (isLN ? 0.0015 : 0.0026) : (core.includes('TECH') ? 0.0015 : 0.0028);
+  if (hasTalent('reader') && (isDan || core.includes('TECH') || gap > 1.5)) {
+    a320 += isDan ? (isLN ? 0.0015 : 0.0032) : (core.includes('TECH') ? 0.0032 : 0.0018);
+  }
+  if (hasTalent('jackbeast') && (isDan ? (!isLN && (weights.JACK || 0) >= 0.08) : core.includes('JACK'))) a320 += 0.0024;
+  if (hasTalent('speedeng') && (isDan ? (!isLN && sun >= 6.0) : (isDT || sun >= 6.8 || core.includes('SPD')))) a320 += 0.0022;
+  if (hasTalent('invhand') && isLN) a320 += 0.0030;
+  if (hasTalent('feather') && isLN && isV2) a320 += 0.0030;
+  if (hasTalent('lnwall') && isLN) a320 += isDan ? 0.0032 : 0.0012;
+  if (hasTalent('bigheart') && (isDan || gap > 2.0)) a320 += isDan ? 0.0028 : 0.0024;
+  if (hasTalent('surgeon') && !isHR && od >= 8.5) a320 += isDan ? 0.0024 : 0.0022;
+
+  // Precision Tuning: 回報率超頻 + unified run-to-run dispersion (sigma)
+  const pollFrac = getTuningBonus('polling', override?.tuning?.polling) / 100.0;
+  let sigma = 0, rollBoost = 0, negMult = 1.20;
+  if (isDan) {
+    if (pollFrac > 0) a320 += 0.0032 * pollFrac;
+    const conFac = Math.max(0.75, Math.min(1.18, 1.0 - (eff.CON - 65) * 0.005));
+    const lenFac = Math.max(0.65, Math.min(1.15, Math.sqrt(420.0 / Math.max(240, lenSec))));
+    rollBoost = (isLN ? 0.0038 : 0.0046) * lenFac * conFac * (hasTalent('hunter') ? 1.25 : 1.0);
+    sigma = rollBoost / 1.54;
+    negMult = (hasTalent('bigheart') ? 0.60 : 1.20) * (1.0 - pollFrac);
+  } else {
+    const noteScale = Math.min(1.45, Math.max(0.65, Math.sqrt(5000.0 / Math.max(1500.0, notes))));
+    const conScale = Math.max(0.75, Math.min(1.18, 1.0 - (eff.CON - 65) * 0.006));
+    sigma = (0.0022 + Math.max(0, gap - 2.0) * 0.00038) * (isDT ? 2.15 : 0.85) * noteScale * conScale;
+    if (hasTalent('lnwall') && isLN) sigma *= 0.88;
+    negMult = (hasTalent('bigheart') ? 0.60 : 1.20) * (1.0 - pollFrac);
+  }
+
+  return {
+    a320: isDan ? a320 : Math.max(0.61, Math.min(0.997, a320)),
+    accCeil, val, effPower, gap, effGap, sigma, negMult, pollFrac, rollBoost, extPen, weights, eff
+  };
+}
+
+// Layer 3a: Thin adapter for map-level raw prediction (backward-compatible)
+function rawPredictA320(mapObj, opts = {}) {
+  const mod = (mapObj.mod || 'V2').toUpperCase();
+  return simulateChartCore({
+    mode: opts.mode || 'map',
+    sun: mapObj.sun,
+    mod,
+    isV2: mod.includes('V2') || !!opts.forceV2,
+    lenSec: mapObj.lenSec != null ? mapObj.lenSec : parseLenSec(mapObj.len),
+    lnPct: mapObj.ln != null ? mapObj.ln : 50,
+    core: mapObj.core,
+    od: mapObj.od,
+    notes: mapObj.notes
+  }, opts.override || null);
 }
 
 function getHistoryMeanA320(h) {
@@ -2254,32 +2398,24 @@ function estimateURandMA(mapObj, a320, gap) {
   return { ur, ma, urFloor };
 }
 
+// Layer 3b: Thin wrapper for Ranked Map Library (adds personal calib + per-map empirical blend + PP)
 function predictMap(mapObj, isTenPull = false) {
   const base = rawPredictA320(mapObj);
   const mod = (mapObj.mod || 'V2').toUpperCase();
   const isV2 = mod.includes('V2');
-  const isDT = mod.includes('DT') || mod.includes('NC');
   const isHR = mod.includes('HR');
   const lnPct = mapObj.ln ?? 50;
   const calib = getCalibOffset(getCalibContextKey(mod, lnPct));
   const notes = mapObj.notes || 3000;
-  const lenSec = mapObj.lenSec != null ? mapObj.lenSec : parseLenSec(mapObj.len);
-  const eff = getEffectiveStats({ isV2, isDT, isHR, lenSec, lnPct }).withTalent;
-
-  // Dynamic single-run sigma calibrated by Zero-Risk 5x (0.44%), SEV-26 7x (0.32%), Cryptarithm 10x (0.89% at CON 64.5) & high-acc ceiling compression
-  const noteScale = Math.min(1.45, Math.max(0.65, Math.sqrt(5000.0 / Math.max(1500.0, notes))));
-  const conScale = Math.max(0.75, Math.min(1.18, 1.0 - (eff.CON - 65) * 0.006));
-  let priorSigma = (0.0022 + Math.max(0, base.gap - 2.0) * 0.00038) * (isDT ? 2.15 : 0.85) * noteScale * conScale;
-  if (hasTalent('lnwall') && lnPct >= 30) priorSigma *= 0.88;
+  const eff = base.eff;
 
   // Asymmetric per-map empirical calibration:
   // - Negative residual (map is harder/trappier than model): apply immediately from >=1 run
   // - Positive residual (could be a single lucky high-roll PB): require >=3 runs so 1-run PB never double-counts with 10-pull!
   const emp = getMapEmpiricalProfile(mapObj, base.a320);
   let meanA320 = base.a320 + calib;
-  let sigma = priorSigma;
-  const accSlopeM = eff.ACC < 63 ? 0.00016 : 0.00052;
-  const accCeil = Math.min(0.995, 0.977 + (eff.ACC - 63) * accSlopeM + (!isV2 ? 0.004 : 0) + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0018 : 0));
+  let sigma = base.sigma;
+  const accCeil = base.accCeil;
   if (emp && emp.totalRuns >= 1) {
     const rawRes = emp.snapBias != null ? (emp.snapBias - calib) : (emp.meanA320 - meanA320);
     const residual = Math.max(-0.032, Math.min(0.025, rawRes));
@@ -2292,22 +2428,17 @@ function predictMap(mapObj, isTenPull = false) {
     }
     if (emp.obsSigma != null && emp.totalRuns >= 2) {
       const wVar = (emp.totalRuns - 1.0) / (emp.totalRuns + 2.0);
-      sigma = (1.0 - wVar) * priorSigma + wVar * emp.obsSigma;
+      sigma = (1.0 - wVar) * base.sigma + wVar * emp.obsSigma;
     }
   }
-  if (meanA320 > accCeil - 0.010) {
-    meanA320 = accCeil - 0.010 * Math.exp(-(meanA320 - (accCeil - 0.010)) / 0.010);
-  }
-  meanA320 = Math.max(0.55, Math.min(0.996, meanA320));
+  meanA320 = Math.max(0.55, Math.min(0.996, applySoftCeil(meanA320, accCeil, 0.010)));
 
   // Ceiling-compressed 10-pull upside + Precision Tuning 回報率超頻 (reduces negative random variance)
-  const pollFrac = getTuningBonus('polling') / 100.0;
-  if (pollFrac > 0) meanA320 = Math.min(0.996, meanA320 + sigma * 0.28 * pollFrac);
+  if (base.pollFrac > 0) meanA320 = Math.min(0.996, meanA320 + sigma * 0.28 * base.pollFrac);
   const headroomScale = Math.max(0.24, Math.min(1.0, (accCeil - meanA320 + 0.004) / 0.036));
   const rollBoost = Math.min(0.020, sigma * 1.54 * headroomScale * (hasTalent('hunter') ? 1.25 : 1.0));
-  const negMult = (hasTalent('bigheart') ? 0.60 : 1.20) * (1.0 - pollFrac);
   const a320 = Math.max(0.55, Math.min(0.997, meanA320 + (isTenPull ? rollBoost : 0)));
-  const a320Low = Math.max(0.55, meanA320 - sigma * negMult);
+  const a320Low = Math.max(0.55, meanA320 - sigma * base.negMult);
   const a320High = Math.min(0.997, meanA320 + rollBoost);
 
   const { ur, ma, urFloor } = estimateURandMA(mapObj, a320, base.gap);
@@ -2367,107 +2498,29 @@ function estimateTPCost(lv, statKey = null) {
   return Math.max(1, Math.floor(base * mult + 1e-9));
 }
 
-// ==================== MANIATRACKER MSD-WEIGHTED DAN ENGINE & UPGRADE ADVISOR ====================
+// ==================== Layer 3c: DAN ENGINE (delegates to unified simulateChartCore) ====================
 function predictDan(d, isHighRoll = false, statOverride = null, periphOverride = null) {
-  const ctx = { isV2: !!d.isLN, isDT: false, isHR: false, lenSec: d.lenSec || 480, lnPct: d.isLN ? 72 : 12 };
-  const origStats = state.stats, origPeriphs = state.periphs;
-  if (statOverride) state.stats = statOverride;
-  if (periphOverride) state.periphs = periphOverride;
-  const eff = getEffectiveStats(ctx).withTalent;
-  state.stats = origStats; state.periphs = origPeriphs;
-
-  const rawW = d.weights || (d.isLN
+  const customWeights = d.weights || (d.isLN
     ? { CRD:0.23, REL:0.23, STA:0.15, SPD:0.10, TECH:0.10, FOC:0.08, CON:0.06, ACC:0.05 }
     : { STA:0.24, SPD:0.22, TECH:0.19, FOC:0.11, ACC:0.10, CON:0.08, JACK:0.06 });
-  // Rebalance CON/FOC down to <=3.5% each (4-player calibrated via HeiKaPi CON/FOC 30 Dan run) & reallocate to gameplay axes
-  const w = {};
-  let excess = 0, playSum = 0;
-  for (const [k, wt] of Object.entries(rawW)) {
-    if (k === 'CON' || k === 'FOC') {
-      const nv = Math.min(wt, 0.035);
-      excess += (wt - nv);
-      w[k] = nv;
-    } else {
-      w[k] = wt;
-      playSum += wt;
-    }
-  }
-  if (playSum > 0 && excess > 0) {
-    for (const k of Object.keys(w)) {
-      if (k !== 'CON' && k !== 'FOC') w[k] += excess * (w[k] / playSum);
-    }
-  }
-  let wSum = 0, effPower = 0;
-  for (const [k, wt] of Object.entries(w)) {
-    effPower += (eff[k] || 50) * wt;
-    wSum += wt;
-  }
-  if (wSum > 0) effPower /= wSum;
-
-  // Shortboard drag (gameplay axes only: exclude CON, FOC so low CON/FOC don't falsely crush Dan prediction!)
-  const keyAxes = Object.keys(w).filter(k => k !== 'CON' && k !== 'FOC' && k !== 'ACC' && w[k] >= 0.08);
-  const minAxis = keyAxes.length ? Math.min(...keyAxes.map(k => eff[k] || 50)) : effPower;
-  const shortPen = Math.max(0, effPower - minAxis) * (hasTalent('hex') ? 0.08 : 0.13);
-  effPower -= shortPen;
-  // Extreme gameplay-wide Rice-scaled shortboard guard (synced with v21 rawPredictA320 for 100/100/0-20 builds)
-  const minPlayDan = Math.min(eff.ACC, eff.SPD, eff.STA, eff.JACK, eff.CRD, eff.REL, eff.TECH);
-  const riceFracDan = d.isLN ? 0.28 : 0.88;
-  const extRateDan = 0.10 + 0.72 * riceFracDan;
-  effPower -= Math.max(0, (effPower - minPlayDan) - 22.0) * extRateDan * (hasTalent('hex') ? 0.72 : 1.0);
-  // Extreme asymmetric core imbalance guard (calibrated across Gamma/Delta/Epsilon JACK vs TECH gap)
-  if (d.core && d.core.length >= 2) {
-    const coreDiff = Math.abs((eff[d.core[0]] || 50) - (eff[d.core[1]] || 50));
-    effPower -= Math.max(0, coreDiff - 12.0) * 0.22;
-  }
-  if (hasTalent('lnwall') && d.isLN) effPower += 2.2;
-
-  // Marathon length & OD 9.0 pressure
-  const lenMin = (d.lenSec || 480) / 60;
-  let lenPen = lenMin >= 9 ? 0.85 : lenMin >= 6.5 ? 0.55 : 0.2;
-  if (hasTalent('marathon')) lenPen *= 0.5;
-  if (hasTalent('bigheart')) lenPen *= 0.8;
-  const odPen = ((d.od || 8.0) - 8.0) * Math.max(0.25, 0.9 - (eff.ACC - 63) / 40);
-
-  const val = 10.8 * d.sunny - 8.65;
-  const gap = val - effPower + lenPen + odPen;
-  const swFracD = getTuningBonus('switches') / 100.0;
-  const effGapD = gap > 0 ? gap * (1.0 - swFracD * (d.isLN ? 0.25 : 1.0)) : gap;
-  const over = Math.max(0, effGapD - 1.0);
-  // Decoupled from noisy normal-map personal calib (prevents low-sample Rice/LN outliers from causing false Dan passes)
-  // Calibrated across 6 players (Gamma/Delta/Epsilon & Yume/Yokaze/Telassium) with exact a320 -> V2/V1 shifts
-  const baseA320 = d.isLN ? 0.9542 : 0.9500;
-  let a320 = baseA320 - 0.0038 * effGapD - (0.00018 * over * over) / (1.0 + over / 32.0);
-  const jdgBonusD = getTuningBonus('judgement') / 100.0;
-  const jdgScaleD = (d.isLN || (d.od || 8.0) >= 8.5) ? 1.0 : 0.4;
-  const accSlopeD = eff.ACC < 63 ? 0.00010 : 0.00055;
-  const accCeil = Math.min(0.996, 0.978 + (eff.ACC - 63) * accSlopeD + (!d.isLN ? 0.004 : 0) + (hasTalent('v2judge') && d.isLN ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0015 : 0) + jdgBonusD * jdgScaleD * 0.5);
-  if (a320 > accCeil - 0.015) {
-    a320 = accCeil - 0.015 * Math.exp(-(a320 - (accCeil - 0.015)) / 0.015);
-  }
-  if (jdgBonusD > 0) a320 += jdgBonusD * jdgScaleD;
-  const pollFracD = getTuningBonus('polling') / 100.0;
-  if (pollFracD > 0) a320 += 0.0032 * pollFracD;
-  if (hasTalent('v2judge') && d.isLN) a320 += 0.0015;
-  if (hasTalent('accocd')) a320 += 0.0018;
-  if (hasTalent('metro')) a320 += (d.isLN ? 0.0015 : 0.0026);
-  if (hasTalent('reader')) a320 += (d.isLN ? 0.0015 : 0.0032);
-  if (hasTalent('bigheart')) a320 += 0.0028;
-  if (hasTalent('surgeon') && (d.od || 8.0) >= 8.5) a320 += 0.0024;
-  if (hasTalent('speedeng') && !d.isLN && (d.sunny || 0) >= 6.0) a320 += 0.0022;
-  if (hasTalent('jackbeast') && !d.isLN && (w.JACK || 0) >= 0.08) a320 += 0.0024;
-  if (hasTalent('invhand') && d.isLN) a320 += 0.0030;
-  if (hasTalent('feather') && d.isLN) a320 += 0.0030;
-  if (hasTalent('lnwall') && d.isLN) a320 += 0.0032;
-  // Realistic marathon (10k–18k notes) high-roll: scales by length & CON (~+0.35% LN / ~+0.46% Reg, matching multi-run stdDev 0.21%–0.32%)
-  const conFac = Math.max(0.75, Math.min(1.18, 1.0 - (eff.CON - 65) * 0.005));
-  const lenFac = Math.max(0.65, Math.min(1.15, Math.sqrt(420.0 / Math.max(240, d.lenSec || 480))));
-  const rollBoost = isHighRoll ? (d.isLN ? 0.0038 : 0.0046) * lenFac * conFac * (hasTalent('hunter') ? 1.25 : 1.0) : 0;
-  const a320Unclamped = Math.min(0.996, a320 + rollBoost);
-  a320 = Math.max(0.60, a320Unclamped);
-  const danShift = (d.isLN ? 0.0106 : 0.0175) + Math.max(-0.003, Math.min(0.003, (63 - eff.ACC) * 0.00015));
+  const override = (statOverride || periphOverride) ? { stats: statOverride, periphs: periphOverride } : null;
+  const sim = simulateChartCore({
+    mode: 'dan',
+    isLN: !!d.isLN,
+    isV2: !!d.isLN,
+    sun: d.sunny,
+    od: d.od || 8.0,
+    lenSec: d.lenSec || 480,
+    lnPct: d.isLN ? 72 : 12,
+    core: d.core,
+    customWeights
+  }, override);
+  const a320Unclamped = Math.min(0.996, sim.a320 + (isHighRoll ? sim.rollBoost : 0));
+  const a320 = Math.max(0.60, a320Unclamped);
+  const danShift = (d.isLN ? 0.0106 : 0.0175) + Math.max(-0.003, Math.min(0.003, (63 - sim.eff.ACC) * 0.00015));
   const acc = Math.min(99.95, (a320 + danShift) * 100);
   const rawAcc = Math.min(99.95, (a320Unclamped + danShift) * 100);
-  return { acc, rawAcc, a320, val, effPower, gap, weights: w, eff };
+  return { acc, rawAcc, a320, val: sim.val, effPower: sim.effPower, gap: sim.gap, weights: sim.weights, eff: sim.eff };
 }
 
 function getDailyTPCap() {
@@ -3126,6 +3179,19 @@ function renderRadar(effAll) {
     noteEl.innerHTML = boosts.length
       ? `✨ 當前情境天賦面板加成：<b>${boosts.join(' · ')}</b>`
       : `<span style="color:var(--muted);">目前裝備天賦無直接面板數值加值（屬經濟／折扣／判定型）；改選「讀譜大師 / V2裁判官 / 倍速超頻」可即時看到紫色外擴！</span>`;
+  }
+  const patEl = document.getElementById('pattern-power-strip');
+  if (patEl) {
+    const prof = computePatternProfile();
+    const maxP = Math.max(...prof.map(x => x.power));
+    const minP = Math.min(...prof.map(x => x.power));
+    patEl.innerHTML = prof.map(x => {
+      const col = x.power >= maxP - 1.5 ? 'var(--green)' : (x.power <= minP + 1.5 ? 'var(--gold)' : 'var(--cyan)');
+      return `<div style="background:rgba(15,23,42,.55);border:1px solid var(--border);border-radius:7px;padding:5px 7px;text-align:center;" title="${x.label} 實戰綜合戰力（含短板拖累 ${x.extPen > 0.05 ? '-' + x.extPen.toFixed(1) : '0'}）">
+        <div style="font-size:11px;color:var(--muted);">${x.label}</div>
+        <div style="font-size:13.5px;font-weight:700;color:${col};">${x.power.toFixed(1)}</div>
+      </div>`;
+    }).join('');
   }
 }
 
@@ -6308,6 +6374,7 @@ function inferTowerCores(opt, meta, localMatch) {
   };
 }
 
+// Layer 3d: Thin wrapper for Tower 3-choice evaluation (delegates to unified simulateChartCore)
 function evalTowerSingleCore(opt, floorCtx, core, lnPct, lenSec, statsOverride = null) {
   const modRaw = String(opt.mod || 'NM').toUpperCase();
   const isDT = modRaw.includes('DT') || modRaw.includes('NC');
@@ -6319,60 +6386,35 @@ function evalTowerSingleCore(opt, floorCtx, core, lnPct, lenSec, statsOverride =
   const sunEst = Math.max(1.0, (floorCtx.targetVal + 8.65 - (isHR ? 3.5 : 0)) / 10.8);
   const adjLenSec = isDT ? Math.round(lenSec / 1.5) : (isHT ? Math.round(lenSec / 0.75) : lenSec);
 
-  const origStats = state.stats;
-  if (statsOverride) state.stats = statsOverride;
-  let base, eff, calib, meanA320, v2Acc, sigmaPct, odAdjPct, extPen;
-  try {
-    const mapObj = {
-      sun: sunEst,
-      off: sunEst,
-      mod: effMod || 'V2',
-      lenSec: adjLenSec,
-      ln: lnPct,
-      core,
-      od: opt.od || 8.0,
-      notes: opt.notes || 2500
-    };
-    base = rawPredictA320(mapObj, { forceV2: isV2 });
-    eff = getEffectiveStats({ isV2, isDT, isHR, lenSec: adjLenSec, lnPct, isTech: core.includes('TECH') }).withTalent;
-    calib = getCalibOffset(getCalibContextKey(effMod || 'V2', lnPct));
-    meanA320 = base.a320 + calib;
-    const accSlopeM = eff.ACC < 63 ? 0.00016 : 0.00052;
-    const accCeil = Math.min(0.996, 0.977 + (eff.ACC - 63) * accSlopeM + (!isV2 ? 0.004 : 0) + (hasTalent('v2judge') && isV2 ? 0.0012 : 0) + (hasTalent('accocd') ? 0.0018 : 0) + getTuningBonus('judgement') / 200.0);
-    if (meanA320 > accCeil - 0.010) {
-      meanA320 = accCeil - 0.010 * Math.exp(-(meanA320 - (accCeil - 0.010)) / 0.010);
-    }
-    meanA320 = Math.max(0.55, Math.min(0.996, meanA320));
+  const sim = simulateChartCore({
+    mode: 'tower',
+    sun: sunEst,
+    mod: effMod || 'V2',
+    isV2,
+    lenSec: adjLenSec,
+    lnPct,
+    core,
+    od: opt.od || 8.0,
+    notes: opt.notes || 2500
+  }, statsOverride ? { stats: statsOverride } : null);
 
-    const v2Shift = (isHR ? 0.0175 : 0.0128) + Math.max(-0.003, Math.min(0.003, (63 - eff.ACC) * 0.00015));
-    const odDelta = (Number(opt.od) || 8.0) - 8.0;
-    const accFactor = Math.max(0.45, Math.min(1.25, 1.0 + (63 - eff.ACC) * 0.008));
-    odAdjPct = -odDelta * 0.16 * accFactor;
-    if (hasTalent('surgeon') && !isHR && (Number(opt.od) || 0) >= 8.5 && odAdjPct < 0) odAdjPct *= 0.5;
-    v2Acc = Math.max(55.0, Math.min(99.95, (meanA320 + v2Shift) * 100.0 + odAdjPct));
+  const calib = getCalibOffset(getCalibContextKey(effMod || 'V2', lnPct));
+  const meanA320 = Math.max(0.55, Math.min(0.996, applySoftCeil(sim.a320 + calib, sim.accCeil, 0.010)));
+  const v2Shift = (isHR ? 0.0175 : 0.0128) + Math.max(-0.003, Math.min(0.003, (63 - sim.eff.ACC) * 0.00015));
+  const odDelta = (Number(opt.od) || 8.0) - 8.0;
+  const accFactor = Math.max(0.45, Math.min(1.25, 1.0 + (63 - sim.eff.ACC) * 0.008));
+  let odAdjPct = -odDelta * 0.16 * accFactor;
+  if (hasTalent('surgeon') && !isHR && (Number(opt.od) || 0) >= 8.5 && odAdjPct < 0) odAdjPct *= 0.5;
+  let v2Acc = Math.max(55.0, Math.min(99.95, (meanA320 + v2Shift) * 100.0 + odAdjPct));
 
-    const noteScale = Math.min(1.45, Math.max(0.65, Math.sqrt(5000.0 / Math.max(1500.0, opt.notes || 2500))));
-    const conScale = Math.max(0.75, Math.min(1.18, 1.0 - (eff.CON - 65) * 0.006));
-    let sigma = (0.0022 + Math.max(0, base.gap - 2.0) * 0.00038) * (isDT ? 2.15 : 0.85) * noteScale * conScale;
-    if (hasTalent('lnwall') && lnPct >= 30) sigma *= 0.88;
-    const pollFracT = getTuningBonus('polling') / 100.0;
-    if (pollFracT > 0) {
-      v2Acc = Math.min(99.95, v2Acc + sigma * 100.0 * 0.28 * pollFracT);
-      if (v2Acc >= floorCtx.targetAcc) sigma *= (1.0 - pollFracT * 0.5);
-    }
-    sigmaPct = sigma * 100.0;
-
-    const minPlay = Math.min(eff.ACC, eff.SPD, eff.STA, eff.JACK, eff.CRD, eff.REL, eff.TECH);
-    const riceFrac = Math.max(0.0, Math.min(1.0, (100.0 - lnPct) / 100.0));
-    const extRate = 0.05 + 0.40 * riceFrac;
-    // Approximate raw pre-penalty shortboard deduction for diagnostic display
-    extPen = Math.max(0, (base.effPower - minPlay) - 23.0) * extRate * (hasTalent('hex') ? 0.72 : 1.0);
-  } finally {
-    state.stats = origStats;
+  let sigma = sim.sigma;
+  if (sim.pollFrac > 0) {
+    v2Acc = Math.min(99.95, v2Acc + sigma * 100.0 * 0.28 * sim.pollFrac);
+    if (v2Acc >= floorCtx.targetAcc) sigma *= (1.0 - sim.pollFrac * 0.5);
   }
-
+  const sigmaPct = sigma * 100.0;
   const passProb = normalPassProb(v2Acc, floorCtx.targetAcc, sigmaPct);
-  return { core, v2Acc, sigmaPct, passProb, effPower: base.effPower, val: base.val, gap: base.gap, odAdjPct, extPen, lenSec: adjLenSec };
+  return { core, v2Acc, sigmaPct, passProb, effPower: sim.effPower, val: sim.val, gap: sim.gap, odAdjPct, extPen: sim.extPen, lenSec: adjLenSec };
 }
 
 function evaluateTowerOption(opt, floorCtx) {
