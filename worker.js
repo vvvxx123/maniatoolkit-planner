@@ -20,8 +20,8 @@ const CORS_HEADERS = {
 
 const AUTO_UNCLAIMED_SALT = 'AUTO_UNCLAIMED';
 const BLOCKED_ALIASES = new Set(['maniatoolkit', 'bot', 'system', 'admin']);
-const MTK_SIG_RE = /模擬成績|段位挑戰|瓶頸診斷|建議補強|內建4K解析|修練面板|修練狀態面板|外設裝備商店|精密調校模塊|成就圖鑑|SunnySR|九大實力指標|九大外設清單|天賦面板|天賦系統|天賦配置|已解鎖欄位|目前裝備天賦|第\s*1\s*格[：:]/;
-const MTK_PANEL_RE = /修練面板|外設裝備商店|精密調校模塊|修練狀態面板|成就圖鑑|天賦面板|天賦系統|天賦配置|已解鎖欄位|目前裝備天賦/;
+const MTK_SIG_RE = /模擬成績|段位挑戰|瓶頸診斷|建議補強|內建4K解析|修練面板|修練狀態面板|外設裝備商店|精密調校模塊|回報率超頻|軸體精調|判定校準|桌面共鳴|成就圖鑑|SunnySR|九大實力指標|九大外設清單|天賦面板|天賦系統|天賦配置|已解鎖欄位|目前裝備天賦|第\s*1\s*格[：:]/;
+const MTK_PANEL_RE = /修練面板|外設裝備商店|精密調校模塊|回報率超頻|軸體精調|判定校準|桌面共鳴|修練狀態面板|成就圖鑑|天賦面板|天賦系統|天賦配置|已解鎖欄位|目前裝備天賦/;
 
 function jsonResp(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -71,18 +71,21 @@ function safeEqual(a, b) {
 function extractPlayerFromText(text) {
   const raw = String(text || '');
   const patterns = [
-    /^([^\n\[｜|]{1,32}?)\s*\[[^\]]+\]\s*[｜|]\s*Mods:/m,
-    /🏋️?\s*([^\n\[「]{1,32}?)\s*(?:\[[^\]]+\]\s*)?的修練面板/,
-    /📋?\s*([^\n\[「]{1,32}?)\s*(?:\[[^\]]+\]\s*)?的修練狀態面板/,
-    /🛒?\s*([^\n「]{1,32}?)\s*的外設裝備商店/,
-    /⚙️?\s*([^\n\[「]{1,32}?)\s*(?:\[[^\]]+\]\s*)?的精密調校模塊/,
-    /🏅?\s*([^\n\[「]{1,32}?)\s*(?:\[[^\]]+\]\s*)?的成就圖鑑/,
-    /🧬?\s*([^\n\[「]{1,32}?)\s*(?:\[[^\]]+\]\s*)?的天賦/
+    /^([^\n\[｜|]{1,40}?)\s*\[[^\]]+\]\s*[｜|]\s*Mods:/m,
+    /(?:^|\n)[^\n]*?(?:🏋️?|🏋|:weight_lifter:|:person_lifting_weights:)?\s*([^\n\[「]{1,40}?)\s*(?:\[[^\]]+\]\s*)?的修練面板/,
+    /(?:^|\n)[^\n]*?(?:📋|:clipboard:)?\s*([^\n\[「]{1,40}?)\s*(?:\[[^\]]+\]\s*)?的修練狀態面板/,
+    /(?:^|\n)[^\n]*?(?:🛒|:shopping_cart:)?\s*([^\n「]{1,40}?)\s*的外設裝備商店/,
+    /(?:^|\n)[^\n]*?(?:⚙️?|⚙|:gear:)?\s*([^\n\[「]{1,40}?)\s*(?:\[[^\]]+\]\s*)?的精密調校模塊/,
+    /(?:^|\n)[^\n]*?(?:🏅|:medal:)?\s*([^\n\[「]{1,40}?)\s*(?:\[[^\]]+\]\s*)?的成就圖鑑/,
+    /(?:^|\n)[^\n]*?(?:🧬|:dna:)?\s*([^\n\[「]{1,40}?)\s*(?:\[[^\]]+\]\s*)?的天賦/
   ];
   for (const re of patterns) {
     const m = raw.match(re);
     if (m && m[1]) {
-      const cleaned = m[1].replace(/^[\s•·\-*]+|[\s•·\-*]+$/g, '').trim();
+      const cleaned = m[1]
+        .replace(/:[a-z0-9_+-]+:/gi, ' ')
+        .replace(/^[\s•·\-*⚙️⚙🏋️🏋📋🛒🏅🧬✨👉]+|[\s•·\-*]+$/g, '')
+        .trim();
       if (cleaned && cleaned.length <= 32) return cleaned;
     }
   }
