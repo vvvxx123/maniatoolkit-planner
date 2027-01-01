@@ -4846,7 +4846,8 @@ function solveQuizBoard() {
     if (!m && !/^[\*\?\w\s\-\'\"\/\(\)\!\.\:\&\+]+$/.test(ln)) continue;
     const num = m ? m[1] : String(unsolved.length + 1);
     const pat = (m ? m[2] : ln).trim();
-    if (!pat.includes('*') && !pat.includes('?')) continue;
+    // Numbered rows without ✔ are still unsolved even when all letters are revealed (0 '*' left, e.g. "18. Karakara")!
+    if (!m && !pat.includes('*') && !pat.includes('?')) continue;
     unsolved.push({ num, pat, stars: (pat.match(/\*/g) || []).length });
     for (const ch of pat) {
       if (/[a-zA-Z0-9]/.test(ch)) revealed.add(ch.toLowerCase());
@@ -4855,7 +4856,7 @@ function solveQuizBoard() {
   parseRevealedTokens(document.getElementById('quiz-extra-rev').value || '', revealed);
 
   if (!unsolved.length) {
-    outEl.innerHTML = `<div class="note warn">沒有偵測到含 <code>*</code> 的未解題目（已帶 ✔ 的題目會自動略過）。</div>`;
+    outEl.innerHTML = `<div class="note warn">沒有偵測到未解題目（已帶 ✔ 的題目會自動略過）。</div>`;
     nextEl.style.display = 'none';
     return;
   }
@@ -4889,8 +4890,12 @@ function solveQuizBoard() {
       }
       for (const ch of seenInQ) letterHits[ch] = (letterHits[ch] || 0) + 1;
     }
-    const badgeCls = hits.length === 1 ? 'b-t0' : hits.length === 0 ? 'b-bad' : hits.length <= 5 ? 'b-t1' : 'b-warn';
-    const badgeTxt = hits.length === 1 ? `🎯 唯一解 (+${u.stars} TP)` : hits.length === 0 ? '0 筆' : `${hits.length} 筆候選 (+${u.stars} TP)`;
+    const isFullyRevealed = u.stars === 0 && !u.pat.includes('?');
+    const badgeCls = (hits.length === 1 || isFullyRevealed) ? 'b-t0' : hits.length === 0 ? 'b-bad' : hits.length <= 5 ? 'b-t1' : 'b-warn';
+    const badgeTxt = isFullyRevealed
+      ? '🔓 已全翻待答 (+0 TP)'
+      : (hits.length === 1 ? `🎯 唯一解 (+${u.stars} TP)` : hits.length === 0 ? '0 筆' : `${hits.length} 筆候選 (+${u.stars} TP)`);
+    const directCmd = `${u.num} ${u.pat}`;
     const listHtml = hits.length
       ? hits.slice(0, 8).map(h => {
           const stTxt = h.stMask === 3 ? 'R+L' : h.stMask === 1 ? 'R' : 'L';
@@ -4898,7 +4903,7 @@ function solveQuizBoard() {
           return `
             <div class="flex-row" style="justify-content:space-between;padding:4px 0;border-bottom:1px dashed rgba(255,255,255,.06);font-size:12.5px;">
               <span>
-                <a href="https://osu.ppy.sh/beatmapsets/${h.id}" target="_blank" style="font-weight:700;color:${hits.length===1?'#34d399':'#7dd3fc'};">${h.title.replace(/</g,'&lt;')}</a>
+                <a href="https://osu.ppy.sh/beatmapsets/${h.id}" target="_blank" style="font-weight:700;color:${(hits.length===1||isFullyRevealed)?'#34d399':'#7dd3fc'};">${h.title.replace(/</g,'&lt;')}</a>
                 <span style="color:var(--muted);font-size:11.5px;"> — ${h.artist.replace(/</g,'&lt;')}</span>
                 <span class="badge b-mod" style="font-size:10px;padding:1px 5px;margin-left:4px;">${formatKeyBadge(h.km)} ${stTxt}</span>
                 <span style="color:var(--muted);font-size:11px;margin-left:4px;">▶ ${(h.plays||0).toLocaleString()}</span>
@@ -4907,10 +4912,15 @@ function solveQuizBoard() {
             </div>
           `;
         }).join('')
-      : `<div style="font-size:12px;color:var(--muted);padding:4px 0;">未命中（試著取消「嚴格大小寫」或確認是否有額外槓龜字母／新圖可點「同步最新圖譜」）</div>`;
+      : (isFullyRevealed
+          ? `<div class="flex-row" style="justify-content:space-between;padding:4px 0;font-size:12.5px;">
+              <span style="color:#34d399;font-weight:700;">${u.pat.replace(/</g,'&lt;')} <span style="color:var(--muted);font-weight:400;font-size:11.5px;">（全字母已開出，可直接答題）</span></span>
+              <button class="btn sm sec" data-copy="${directCmd.replace(/"/g,'&quot;')}" title="直接複製「題號 歌名」回 DC 搶答">複製答題</button>
+            </div>`
+          : `<div style="font-size:12px;color:var(--muted);padding:4px 0;">未命中（試著取消「嚴格大小寫」或確認是否有額外槓龜字母／新圖可點「同步最新圖譜」）</div>`);
 
     return `
-      <div class="talent-slot" style="padding:10px 12px;margin-bottom:8px;${hits.length===1?'border-color:rgba(16,185,129,.45);background:rgba(16,185,129,.06);':''}">
+      <div class="talent-slot" style="padding:10px 12px;margin-bottom:8px;${(hits.length===1||isFullyRevealed)?'border-color:rgba(16,185,129,.45);background:rgba(16,185,129,.06);':''}">
         <div class="flex-row" style="justify-content:space-between;margin-bottom:4px;">
           <span><b style="color:var(--gold);">#${u.num}</b> <code style="font-size:13px;">${u.pat.replace(/</g,'&lt;')}</code> <span style="font-size:11px;color:var(--muted);">${fallbackNote}</span></span>
           <span class="badge ${badgeCls}">${badgeTxt}</span>
