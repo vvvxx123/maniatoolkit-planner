@@ -3712,11 +3712,11 @@ function parseDiscordText(raw, forceOverwrite = false, msgTime = 0) {
     updated++;
   }
 
-  // Direct wallet GP from Shop / Talent panel (always authoritative when pasted!)
-  const walletGpM = raw.match(/持有\s*GP（裝備點數）[：:]\s*(\d+)|持有\s*GP[：:]\s*(\d+)\s*GP/);
+  // Direct wallet GP from Shop / Talent / Tuning panel (always authoritative when pasted!)
+  const walletGpM = raw.match(/持有\s*GP（裝備點數）[：:]\s*([\d,]+)|持有\s*GP[：:]\s*([\d,]+)\s*GP|目前剩餘\s*GP[：:]\s*([\d,]+)|目前剩餘\s*([\d,]+)\s*GP/);
   if (walletGpM) {
-    state.gp = parseInt(walletGpM[1] || walletGpM[2], 10);
-    logs.push(`💰 從商店／天賦面板同步持有 GP → <b>${state.gp} GP</b>`);
+    state.gp = parseInt((walletGpM[1] || walletGpM[2] || walletGpM[3] || walletGpM[4]).replace(/,/g, ''), 10);
+    logs.push(`💰 從商店／天賦／精密調校面板同步持有 GP → <b>${state.gp} GP</b>`);
     updated++;
   }
 
